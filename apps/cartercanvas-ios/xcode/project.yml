@@ -10,6 +10,31 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.16.0"
     CURRENT_PROJECT_VERSION: "1"
+aggregateTargets:
+  CarterCanvasEngine:
+    settings:
+      base:
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    buildScripts:
+      - name: Build CarterCanvas engine (Rust)
+        basedOnDependencyAnalysis: false
+        # The app's ProcessXCFramework step reads these: declaring them orders it after this
+        # script. Without them Xcode may copy the previous library before the new one is written.
+        outputFiles:
+          - $(SRCROOT)/Frameworks/CarterCanvasEngine.xcframework
+          - $(SRCROOT)/Frameworks/CarterCanvasEngine.xcframework/Info.plist
+        script: |
+          case "$PLATFORM_NAME" in
+            iphonesimulator) SLICE=sim ;;
+            *) SLICE=device ;;
+          esac
+          case "$CONFIGURATION" in
+            Release) PROFILE=release ;;
+            *) PROFILE=debug ;;
+          esac
+          "$SRCROOT/../build-xcframework.sh" "$PROFILE" "$SLICE"
 targets:
   CarterCanvas:
     type: application
@@ -17,6 +42,7 @@ targets:
     sources:
       - path: CarterCanvas
     dependencies:
+      - target: CarterCanvasEngine
       - framework: Frameworks/CarterCanvasEngine.xcframework
         embed: false
       - sdk: Metal.framework
@@ -26,15 +52,6 @@ targets:
       - sdk: UniformTypeIdentifiers.framework
       - sdk: libiconv.tbd
       - sdk: libc++.tbd
-    preBuildScripts:
-      - name: Build CarterCanvas engine (Rust)
-        basedOnDependencyAnalysis: false
-        script: |
-          case "$PLATFORM_NAME" in
-            iphonesimulator) SLICE=sim ;;
-            *) SLICE=device ;;
-          esac
-          "$SRCROOT/../build-xcframework.sh" "$RUST_PROFILE" "$SLICE"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.carterware.cartercanvas
@@ -50,11 +67,6 @@ targets:
         CODE_SIGN_STYLE: Automatic
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
-      configs:
-        Debug:
-          RUST_PROFILE: debug
-        Release:
-          RUST_PROFILE: release
   CarterCanvasUITests:
     type: bundle.ui-testing
     platform: iOS

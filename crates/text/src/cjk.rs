@@ -392,10 +392,26 @@ fn fontconfig_cjk_font(_: CjkScript) -> Option<FontFile> {
 pub fn font_files(script: CjkScript) -> Vec<FontFile> {
     use CjkScript::*;
     let f = |p: &str, family: &'static str| FontFile { path: p.into(), family: family.to_string() };
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "ios") {
+        // iOS keeps its drawable CJK faces in the Core sets. Its Chinese system font (PingFang)
+        // has only `hvgl` outlines, so Chinese comes from the craft fonts, then Hiragino's Han.
+        let f = |p: &str, family: &'static str| FontFile { path: ios_system_path(p), family: family.to_string() };
+        let hiragino = || f("/System/Library/Fonts/Core/HiraginoKakuGothic.ttc", "Hiragino Sans");
+        match script {
+            Japanese => vec![hiragino(), f("/System/Library/Fonts/CoreUI/HiraginoMaruGothProN.ttc", "")],
+            SimplifiedChinese | TraditionalChinese => vec![hiragino()],
+            Korean => vec![f("/System/Library/Fonts/Core/AppleSDGothicNeo.ttc", "Apple SD Gothic Neo")],
+        }
+    } else if cfg!(target_os = "macos") {
         let pingfang = |family| mac_pingfang().map(|path| FontFile { path, family });
         match script {
-            Japanese => vec![f("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", ""), f("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc", "")],
+            // macOS 26 no longer installs the Japanese Hiragino Sans by default; Hiragino Sans GB
+            // has the kana too (GB 2312 includes them).
+            Japanese => vec![
+                f("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", ""),
+                f("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc", ""),
+                f("/System/Library/Fonts/Hiragino Sans GB.ttc", ""),
+            ],
             SimplifiedChinese => pingfang("PingFang SC".to_string())
                 .into_iter()
                 .chain([f("/System/Library/Fonts/Hiragino Sans GB.ttc", ""), f("/System/Library/Fonts/STHeiti Light.ttc", "Heiti SC")])
@@ -490,7 +506,9 @@ fn with_flatpak_host_fonts(files: Vec<FontFile>) -> Vec<FontFile> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn last_resort_files() -> Vec<FontFile> {
     let f = |p: &str| FontFile { path: p.into(), family: String::new() };
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "ios") {
+        vec![FontFile { path: ios_system_path("/System/Library/Fonts/Core/CJKSymbolsFallback.ttc"), family: String::new() }]
+    } else if cfg!(target_os = "macos") {
         vec![f("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"), f("/Library/Fonts/Arial Unicode.ttf")]
     } else if cfg!(target_os = "windows") {
         let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
@@ -500,6 +518,16 @@ pub fn last_resort_files() -> Vec<FontFile> {
             f("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
             f("/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf"),
         ])
+    }
+}
+
+/// An iOS system file: under the simulator runtime's root in the Simulator, whose apps see the
+/// Mac's file system.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ios_system_path(path: &str) -> std::path::PathBuf {
+    match std::env::var_os("IPHONE_SIMULATOR_ROOT") {
+        Some(root) => std::path::Path::new(&root).join(path.trim_start_matches('/')),
+        None => path.into(),
     }
 }
 
@@ -575,7 +603,15 @@ fn face_tables_are_readable(font: &skrifa::raw::FontRef<'_>) -> bool {
 /// table points outside the file. Returns `false` for an out-of-range index or malformed data.
 /// Never panics.
 pub fn font_face_is_readable(bytes: &[u8], index: u32) -> bool {
-    skrifa::raw::FontRef::from_index(bytes, index).is_ok_and(|font| face_tables_are_readable(&font))
+    skrifa::raw::FontRef::from_index(bytes, index).is_ok_and(|font| face_tables_are_readable(&font) && has_outlines(&font))
+}
+
+/// The face has glyph outlines the text engine draws: TrueType, CFF or CFF2. Apple's newer
+/// system faces (PingFang on iOS 26) carry only `hvgl` outlines, so they would map every
+/// character and draw none of them.
+fn has_outlines(font: &skrifa::raw::FontRef) -> bool {
+    use skrifa::raw::TableProvider as _;
+    [*b"glyf", *b"CFF ", *b"CFF2"].iter().any(|tag| font.data_for_tag(skrifa::raw::types::Tag::new(tag)).is_some())
 }
 
 /// Whether `bytes` is a font file or font collection that the text engine's parser can read.
@@ -653,6 +689,20 @@ pub fn face_index_for_family(bytes: &[u8], family: &str) -> u32 {
 mod tests {
     use super::*;
     use CjkScript::*;
+
+    #[test]
+    fn a_face_without_drawable_outlines_is_not_readable() {
+        let inter = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+        assert!(font_face_is_readable(inter, 0));
+        // The table directory with `glyf` renamed `glyF` (still sorted between `gasp` and
+        // `head`): a face whose outlines are in a table the engine does not draw, like `hvgl`.
+        let mut renamed = inter.to_vec();
+        let tables = usize::from(u16::from_be_bytes([renamed[4], renamed[5]]));
+        let record = (0..tables).map(|i| 12 + 16 * i).find(|&at| &renamed[at..at + 4] == b"glyf").expect("Inter has a glyf table");
+        renamed[record + 3] = b'F';
+        assert!(font_file_is_readable(&renamed), "the file still parses");
+        assert!(!font_face_is_readable(&renamed, 0), "but has nothing to draw");
+    }
 
     #[test]
     fn explicit_locale_scripts_are_distinct_from_the_non_cjk_default() {

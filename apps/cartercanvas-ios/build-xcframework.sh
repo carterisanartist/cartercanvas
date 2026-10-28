@@ -20,6 +20,19 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 # dependencies (cc, cmake): clear them so each target picks its own SDK.
 unset SDKROOT PLATFORM_NAME ARCHS CC CXX LD LIBRARY_PATH MACOSX_DEPLOYMENT_TARGET 2>/dev/null || true
 
+# The craft-fonts build input (https://github.com/storytold/craft-fonts) embeds the CJK, Arabic,
+# Thai and other UI faces. iOS has no drawable system Chinese font (PingFang is `hvgl`-only), so
+# the app needs it: a checkout beside this repository is used unless CRAFT_FONTS_DIR names one.
+if [[ -z "${CRAFT_FONTS_DIR:-}" && -f "$ROOT/../craft-fonts/fonts/manifest.txt" ]]; then
+  CRAFT_FONTS_DIR="$(cd "$ROOT/../craft-fonts" && pwd)"
+fi
+if [[ -n "${CRAFT_FONTS_DIR:-}" ]]; then
+  export CRAFT_FONTS_DIR
+  echo "› craft-fonts: $CRAFT_FONTS_DIR"
+else
+  echo "warning: building without craft-fonts: Chinese text will not render. Clone https://github.com/storytold/craft-fonts beside this repository or set CRAFT_FONTS_DIR." >&2
+fi
+
 case "$PROFILE" in
   debug) CARGO_PROFILE=(); DIR=debug ;;
   release) CARGO_PROFILE=(--release); DIR=release ;;
