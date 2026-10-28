@@ -15,10 +15,14 @@ fn bottom_id() -> egui::Id {
 }
 
 fn harness(kind: ThemeKind) -> Harness<'static, PhotocraftApp> {
+    harness_sized(kind, SIZE)
+}
+
+fn harness_sized(kind: ThemeKind, size: egui::Vec2) -> Harness<'static, PhotocraftApp> {
     let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"width": 1080, "height": 1080, "resolution": 72, "background": "white"})).unwrap();
     app.sync_views();
-    let mut h = Harness::builder().with_size(SIZE).build_ui_state(
+    let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, app: &mut PhotocraftApp| {
             // The first frame runs before `setup_context` installs the theme's fonts.
             if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
@@ -59,6 +63,31 @@ fn status_bar_controls_sit_inside_the_bar_with_even_margins() {
         assert!(inner.contains_rect(fit), "{kind:?}: bar {bar:?}, Fit {fit:?}");
         assert!((fit.center().y - bar.center().y).abs() < 0.51, "{kind:?}: bar {bar:?}, Fit {fit:?}");
         assert!((fit.height() - control_h).abs() < 0.01, "{kind:?}: Fit {fit:?}");
+    }
+}
+
+/// On a phone-wide bar the document facts that don't fit are left out instead of running under
+/// the Fit button; a wide bar still shows them all.
+#[test]
+fn narrow_status_bar_leaves_out_facts_instead_of_overlapping_fit() {
+    for kind in [ThemeKind::Carterware, ThemeKind::Studio] {
+        let mut h = harness_sized(kind, vec2(340.0, 200.0));
+        h.state_mut().ui.status = "Exported the document as beach-day-final.png to the share folder".into();
+        h.run_steps(3);
+        let fit = h.get_by_label("Fit").rect();
+        assert!(h.query_by_label("1 layer").is_none(), "{kind:?}: the last fact is left out");
+        for fact in ["RGB Color · 8 bit", "1080 × 1080 px"] {
+            if let Some(node) = h.query_by_label(fact) {
+                assert!(node.rect().right() <= fit.left(), "{kind:?}: {fact} {:?} runs under Fit {fit:?}", node.rect());
+            }
+        }
+        if let Some(node) = h.query_by_label_contains("Exported") {
+            assert!(node.rect().right() <= fit.left(), "{kind:?}: status {:?} runs under Fit {fit:?}", node.rect());
+        }
+        let wide = harness_sized(kind, vec2(1400.0, 200.0));
+        for fact in ["RGB Color · 8 bit", "1080 × 1080 px", "1 layer"] {
+            assert!(wide.query_by_label(fact).is_some(), "{kind:?}: {fact} on a wide bar");
+        }
     }
 }
 

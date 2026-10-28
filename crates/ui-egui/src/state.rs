@@ -418,6 +418,11 @@ pub struct UiState {
     /// title. A window state, never saved with the workspace.
     #[serde(skip)]
     pub compact: bool,
+    /// The touch layout ([`crate::PhotocraftApp::set_touch`]): larger hit targets, and the Studio
+    /// themes dock Properties in the panel column instead of floating it over the canvas. A
+    /// window state, never saved with the workspace.
+    #[serde(skip)]
+    pub touch: bool,
     /// The compact layout's panel sheet, `[x, y, width, height]` in points, as last laid out.
     #[serde(skip)]
     pub compact_sheet: Option<[f32; 4]>,
@@ -582,6 +587,7 @@ impl Default for UiState {
             docking_collapsed: Vec::new(),
             docking_reveal: None,
             compact: false,
+            touch: false,
             compact_sheet: None,
             compact_wide: None,
             color_panel: Default::default(),

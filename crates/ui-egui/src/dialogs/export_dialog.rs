@@ -1110,6 +1110,49 @@ pub fn quick_export_png(app: &mut PhotocraftApp) -> Result<Value, String> {
     confirm(app, &f)
 }
 
+/// File › Share…: the active document in the Quick Export format (Export Preferences › format,
+/// quality, metadata and colour space), written to a private share folder and handed to the OS
+/// share sheet. The folder keeps only the latest shared file.
+pub fn share(app: &mut PhotocraftApp) -> Result<Value, String> {
+    if app.services.share.is_none() {
+        return Err("sharing isn't available on this device".into());
+    }
+    let st = app.session.active().ok_or("no document")?;
+    let stem = st.doc.name.rsplit_once('.').map_or(st.doc.name.as_str(), |(a, _)| a);
+    let stem = if stem.trim().trim_matches('.').is_empty() { "Untitled".to_string() } else { export_name(stem) };
+    let fmt = serde_json::to_value(app.session.prefs().export.quick_export_format).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "png".into());
+    let path = share_dir()?.join(format!("{stem}.{fmt}"));
+    let r = app.run("file.export.quickExport", json!({"path": path.to_string_lossy()}))?;
+    let written = r["path"].as_str().filter(|p| !p.is_empty()).ok_or("the export wrote no file")?.to_string();
+    let share = app.services.share.as_ref().ok_or("sharing isn't available on this device")?;
+    share(&written)?;
+    let template = "Sharing {name}";
+    app.ui.status = crate::i18n::fmt(tl!(template), &[("name", crate::file_open::display_name(&written).as_str())]);
+    app.ui.status_error = false;
+    Ok(r)
+}
+
+/// An empty private folder for the next shared file: an earlier share's file is gone by now (the
+/// share sheet copies what it sends), so the folder never grows.
+#[cfg(not(target_arch = "wasm32"))]
+fn share_dir() -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("{} Share", crate::i18n::product_name()));
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_file()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn share_dir() -> Result<std::path::PathBuf, String> {
+    Err("sharing isn't available in the browser".into())
+}
+
 /// Runs Quick Export with `p` (an explicit `path`, or none for the document's folder).
 fn quick_export(app: &mut PhotocraftApp, p: Value) -> Result<Value, String> {
     let r = app.run("file.export.quickExport", p)?;

@@ -246,6 +246,7 @@ fn invoke_file_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, 
                 }
             }
         }
+        "file.exit" if app.services.system_quits => Err("this device closes apps itself".into()),
         "file.exit" => {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             Ok(Value::Null)
@@ -452,6 +453,7 @@ fn invoke_export_command(app: &mut PhotocraftApp, id: &str, params: &Value) -> R
     let result = match id {
         "file.export.exportAs" => Some(Ok(json!({"dialog": crate::export_dialog::open(app)?}))),
         "file.export.quickExportAsPng" => Some(crate::export_dialog::quick_export_png(app)),
+        "file.share" => Some(crate::export_dialog::share(app)),
         "file.export.renderVideo" if params.get("dir").is_none() => {
             #[cfg(target_arch = "wasm32")]
             {

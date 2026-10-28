@@ -55,8 +55,8 @@ fn rail(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
                 ("brush", tl!("Brushes"), Group::Brushes),
             ];
             for (icon, name, g) in entries {
-                // Studio floats Properties outside the dock.
-                let docked = t.pro || g != Group::Properties;
+                // Studio floats Properties outside the dock, except in the touch layout.
+                let docked = t.pro || app.ui.touch || g != Group::Properties;
                 let on = if customized { crate::panel_docking::rail_on(app, g) } else { g.shown(&p) && !(docked && app.ui.dock.is_collapsed(g)) };
                 if icons::rail_button(ui, icon, rb, on, name).clicked() {
                     if customized {

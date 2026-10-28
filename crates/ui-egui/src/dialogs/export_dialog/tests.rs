@@ -648,3 +648,57 @@ fn applying_a_preset_restores_its_size_mode() {
     assert_eq!(f.get("height"), Some(&json!(50.0)));
     assert_eq!(f.get("sizing"), Some(&json!("scale")));
 }
+
+/// File › Share… writes the document in the Quick Export format to a private folder and hands
+/// that file to the share sheet; a document name can't steer the file out of the folder.
+#[test]
+fn share_hands_a_quick_export_to_the_share_sheet() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"width": 12, "height": 8, "name": "../trip/beach: day.psd"})).unwrap();
+    // No share sheet: an error, and File › Share… is neither enabled nor listed.
+    assert!(share(&mut app).is_err());
+    assert!(!crate::menus::is_enabled(&app, "file.share"));
+    assert!(!crate::menus::menu_items(&app).iter().any(|i| i.id == "file.share"));
+
+    let shared: Rc<RefCell<Vec<String>>> = Rc::default();
+    let sink = shared.clone();
+    app.services.share = Some(Box::new(move |path: &str| {
+        sink.borrow_mut().push(path.to_string());
+        Ok(())
+    }));
+    assert!(crate::menus::is_enabled(&app, "file.share"));
+    let item = crate::menus::menu_items(&app).into_iter().find(|i| i.id == "file.share").expect("listed with a share sheet");
+    assert_eq!(item.path, vec!["File".to_string()]);
+    let ctx = egui::Context::default();
+    let r = crate::menus::invoke(&mut app, &ctx, "file.share", json!({})).unwrap();
+    let paths = shared.borrow().clone();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(r["path"], json!(paths[0]));
+    let path = std::path::Path::new(&paths[0]);
+    assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("_trip_beach_ day.png"));
+    assert_eq!(path.parent(), Some(std::env::temp_dir().join(format!("{} Share", crate::i18n::product_name()))).as_deref());
+    assert!(std::fs::read(path).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(!app.ui.status_error, "{}", app.ui.status);
+
+    // A share sheet that can't open reports why; no document is an error too.
+    app.services.share = Some(Box::new(|_: &str| Err("no share sheet".into())));
+    assert_eq!(share(&mut app).unwrap_err(), "no share sheet");
+    app.run("file.close", json!({})).unwrap();
+    assert!(share(&mut app).is_err());
+    assert!(!crate::menus::is_enabled(&app, "file.share"));
+}
+
+/// Where the OS closes apps itself (iPhone and iPad), File › Exit is neither listed nor run.
+#[test]
+fn exit_is_left_out_where_the_system_quits() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    let ctx = egui::Context::default();
+    assert!(crate::menus::is_enabled(&app, "file.exit"));
+    assert!(crate::menus::menu_items(&app).iter().any(|i| i.id == "file.exit"), "desktop File menu ends with Exit");
+    app.services.system_quits = true;
+    assert!(!crate::menus::is_enabled(&app, "file.exit"));
+    assert!(!crate::menus::menu_items(&app).iter().any(|i| i.id == "file.exit"));
+    assert!(crate::menus::invoke(&mut app, &ctx, "file.exit", json!({})).is_err(), "refused before asking the window to close");
+}

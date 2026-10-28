@@ -13,8 +13,8 @@
 //!   (blue-grey surfaces, Breeze blue accent, 5 px corners), so the app sits with the rest of a
 //!   Plasma desktop.
 //!
-//! - **Carterware**: the carterware brand on the Pro layout: crimson-black surfaces, warm white
-//!   text and the #E4002B crimson accent.
+//! - **Carterware**: the carterware brand on the rounded card layout: crimson-black surfaces,
+//!   warm white text, the #E4002B crimson accent and 18 pt cards.
 //!
 //! - **Pro (Light Gray)** and **Pro (Light)**: Photoshop's third and fourth interface brightness
 //!   levels (#B8B8B8 and #F0F0F0 panels) with the Pro layout (#2661).
@@ -55,7 +55,7 @@ pub enum ThemeKind {
     SoftDark,
     /// A low-contrast light theme: pale violet-grey surfaces, softened dark text and a periwinkle accent.
     SoftLight,
-    /// The carterware brand on the Pro layout: crimson-black panels and the #E4002B accent.
+    /// The carterware brand on the rounded card layout: crimson-black panels and the #E4002B accent.
     Carterware,
 }
 
@@ -117,10 +117,9 @@ impl ThemeKind {
             ThemeKind::Carterware => "carterware",
         }
     }
-    /// Photoshop-grammar layout (tab strips, flat panels): the four Pro brightness levels and
-    /// Carterware, which brands that layout.
+    /// Photoshop-grammar layout (tab strips, flat panels): the four Pro brightness levels.
     pub fn is_pro(self) -> bool {
-        matches!(self, ThemeKind::Pro | ThemeKind::ProMedium | ThemeKind::ProLightGray | ThemeKind::ProLight | ThemeKind::Carterware)
+        matches!(self, ThemeKind::Pro | ThemeKind::ProMedium | ThemeKind::ProLightGray | ThemeKind::ProLight)
     }
     /// Whether this theme belongs to the dark appearance family.
     pub fn is_dark(self) -> bool {
@@ -303,42 +302,43 @@ impl Tokens {
                 row_selected: Color32::from_rgb(204, 204, 204),
                 ..Tokens::for_kind(ThemeKind::Pro)
             },
-            // The carterware brand (BRAND.md): #090406 canvas, #1C0A0E panels, #FFF5F6 text,
-            // #C9A5AB muted text and the #E4002B accent, with the Pro layout.
+            // The carterware brand (BRAND.md): #090406 canvas, #12060A elevated chrome, #1C0A0E
+            // panels, #FFF5F6 text, #C9A5AB muted text, the #E4002B accent and 18 pt cards, on
+            // the rounded card layout (round chips, borderless tabs) rather than the Pro grammar.
             ThemeKind::Carterware => Tokens {
                 kind,
-                chrome: Color32::from_rgb(28, 10, 14),
+                chrome: Color32::from_rgb(18, 6, 10),
                 canvas: Color32::from_rgb(9, 4, 6),
-                canvas_dot: Color32::from_rgb(9, 4, 6),
-                dock: Color32::from_rgb(18, 6, 10),
+                canvas_dot: Color32::from_rgb(52, 22, 30),
+                dock: Color32::from_rgb(14, 5, 8),
                 card: Color32::from_rgb(28, 10, 14),
-                card_border: Color32::from_rgb(18, 6, 10),
-                field: Color32::from_rgb(18, 6, 10),
-                field_border: Color32::from_rgb(78, 38, 46),
-                hover: Color32::from_rgb(52, 22, 28),
-                pressed: Color32::from_rgb(70, 28, 38),
+                card_border: Color32::from_rgb(50, 28, 33),
+                field: Color32::from_rgb(40, 16, 22),
+                field_border: Color32::from_rgb(66, 36, 43),
+                hover: Color32::from_rgb(54, 22, 30),
+                pressed: Color32::from_rgb(72, 28, 39),
                 text: Color32::from_rgb(255, 245, 246),
                 text_dim: Color32::from_rgb(201, 165, 171),
                 text_faint: Color32::from_rgb(146, 112, 118),
                 icon: Color32::from_rgb(240, 222, 225),
                 accent: Color32::from_rgb(228, 0, 43),
-                accent_soft: Color32::from_rgb(92, 26, 38),
-                accent_border: Color32::from_rgb(228, 0, 43),
-                accent_text: Color32::from_rgb(255, 122, 144),
-                separator: Color32::from_rgb(18, 6, 10),
+                accent_soft: Color32::from_rgba_unmultiplied(228, 0, 43, 56),
+                accent_border: Color32::from_rgba_unmultiplied(255, 107, 132, 130),
+                accent_text: Color32::from_rgb(255, 184, 196),
+                separator: Color32::from_rgb(44, 22, 28),
                 shadow: Color32::from_black_alpha(170),
                 primary_bg: Color32::from_rgb(228, 0, 43),
                 primary_text: Color32::WHITE,
                 danger: Color32::from_rgb(255, 107, 132),
                 warning: Color32::from_rgb(255, 210, 125),
-                radius_sm: 4.0,
-                radius: 6.0,
-                radius_lg: 10.0,
+                radius_sm: 8.0,
+                radius: 12.0,
+                radius_lg: 18.0,
                 bevel: false,
-                pro: true,
-                round_chips: false,
-                tab_strip: Color32::from_rgb(14, 5, 8),
-                row_selected: Color32::from_rgb(92, 26, 38),
+                pro: false,
+                round_chips: true,
+                tab_strip: Color32::TRANSPARENT,
+                row_selected: Color32::TRANSPARENT,
                 histogram_bg: Color32::from_rgb(9, 4, 6),
                 histogram_level: 225,
                 caption_close: Color32::from_rgb(228, 0, 43),
@@ -871,11 +871,11 @@ impl Tokens {
 
     /// The background behind selected text in a text field (#3789): a subtle shade rather than
     /// egui's default blue. The monochrome Pro themes use a grey so a selection doesn't read as a
-    /// second accent; coloured themes (Carterware included) keep their own soft accent. Scoped to text fields by
+    /// second accent; the coloured themes keep their own soft accent. Scoped to text fields by
     /// [`crate::widgets::text_field`], because `Visuals::selection` also fills selected list rows
     /// and slider trails, which must keep the theme's.
     pub fn field_selection(&self) -> Color32 {
-        if self.pro && self.kind != ThemeKind::Carterware { Color32::from_gray(if self.dark() { 96 } else { 201 }) } else { self.accent_soft }
+        if self.pro { Color32::from_gray(if self.dark() { 96 } else { 201 }) } else { self.accent_soft }
     }
 
     /// The 1 px ring round a slider knob, if the theme draws one: the Pro layouts' dark ring, and
@@ -1105,6 +1105,7 @@ pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
     // including when an integration or restored egui state pinned its own theme preference.
     ctx.set_theme(egui::ThemePreference::System);
     let t = Tokens::for_kind(kind);
+    let touch = touch(ctx);
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("photocraft-theme"), t));
     let mut v = if t.dark() { Visuals::dark() } else { Visuals::light() };
     v.panel_fill = t.chrome;
@@ -1175,6 +1176,11 @@ pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
             scroll.interact_background_opacity = 0.4;
             scroll.floating_width = 4.0;
         }
+        if touch {
+            scroll.floating_width = TOUCH_SCROLL_WIDTH;
+            scroll.bar_width = scroll.bar_width.max(TOUCH_SCROLL_WIDTH);
+        }
+        s.interaction.interact_radius = if touch { TOUCH_INTERACT_RADIUS } else { egui::style::Interaction::default().interact_radius };
         s.spacing.scroll = scroll;
         s.spacing.tooltip_width = 280.0;
     });
@@ -1187,6 +1193,53 @@ pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
 
 /// Seconds the pointer rests on a control before its tooltip shows.
 pub const TOOLTIP_DELAY: f32 = 0.35;
+
+/// `f32` bits of the Interface › UI Scale › Auto multiplier ([`set_auto_zoom`]); 0 is unset (1×).
+static AUTO_ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The finger-sized range [`set_auto_zoom`] accepts.
+pub const AUTO_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+
+fn touch_id() -> egui::Id {
+    egui::Id::unique("photocraft-touch-layout")
+}
+
+/// A touch-first embedder (the iPhone and iPad app) lays `ctx` out for fingers: one menu
+/// button with finger-sized rows, a top bar of touch actions, a wider hit radius round small
+/// controls and scroll bars a finger can drag. Re-applies the current theme's style.
+pub fn set_touch(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(touch_id(), on));
+    apply(ctx, Tokens::get(ctx).kind);
+}
+
+/// Whether `ctx` is laid out for touch ([`set_touch`]).
+pub fn touch(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(touch_id())).unwrap_or(false)
+}
+
+/// Interface › UI Scale › Auto multiplies the system scale by `zoom`: a touch embedder enlarges
+/// every control evenly (fields, rows and icons keep their proportions) so they meet finger
+/// sizes. Returns false, changing nothing, for a zoom outside [`AUTO_ZOOM_RANGE`].
+pub fn set_auto_zoom(zoom: f32) -> bool {
+    if !AUTO_ZOOM_RANGE.contains(&zoom) {
+        return false;
+    }
+    AUTO_ZOOM.store(zoom.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    true
+}
+
+/// The Auto UI scale's multiplier ([`set_auto_zoom`]); 1 unless an embedder set one.
+pub fn auto_zoom() -> f32 {
+    let z = f32::from_bits(AUTO_ZOOM.load(std::sync::atomic::Ordering::Relaxed));
+    if AUTO_ZOOM_RANGE.contains(&z) { z } else { 1.0 }
+}
+
+/// Touch layouts reach a control from this far outside it (points): a fingertip covers more than
+/// a pointer, and egui picks the nearest control within the radius.
+pub const TOUCH_INTERACT_RADIUS: f32 = 10.0;
+
+/// A touch scroll bar's width (points), wide enough to grab.
+pub const TOUCH_SCROLL_WIDTH: f32 = 8.0;
 
 /// Vertical gap between stacked control rows in panels (Properties fields, the Layers panel's
 /// Opacity and Fill rows); docks zero egui's item spacing, so rows add this themselves.

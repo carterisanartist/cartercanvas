@@ -26,11 +26,7 @@ fn main() {
     // listing and failed on the output. List the one test, as libtest's terse format would, and
     // nothing for `--ignored` (nextest asks twice). Running it passes `<name> --exact`, which falls
     // through to the test below.
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--list") {
-        if !args.iter().any(|a| a == "--ignored") {
-            println!("mac_menu_appkit: test");
-        }
+    if answered_listing() {
         return;
     }
 
@@ -137,10 +133,7 @@ fn main() {
     let rulers = app.ui.extras.rulers;
     let press = dequeue(&key_down("r", 15, NSEventModifierFlags::Command));
     assert!(main_menu().performKeyEquivalent(&press), "⌘R is View › Rulers' key equivalent");
-    let mut raw = egui::RawInput::default();
-    if let Some(m) = app.services.native_menu.as_mut() {
-        m.raw_input(&mut raw);
-    }
+    let raw = menu_input(&mut app);
     let keys: Vec<_> = raw
         .events
         .iter()
@@ -158,10 +151,7 @@ fn main() {
     let at = index(&view, "Rulers");
     dequeue(&other());
     view.performActionForItemAtIndex(at);
-    let mut raw = egui::RawInput::default();
-    if let Some(m) = app.services.native_menu.as_mut() {
-        m.raw_input(&mut raw);
-    }
+    let raw = menu_input(&mut app);
     assert!(raw.events.is_empty(), "a click is no key press: {:?}", raw.events);
     frame(&mut app, raw);
     assert_eq!(app.ui.extras.rulers, rulers, "the click toggled Rulers back");
@@ -169,10 +159,7 @@ fn main() {
     // ↩ inside the open menu is a key-down without ⌘: still a click.
     dequeue(&key_down("\r", 36, NSEventModifierFlags::empty()));
     view.performActionForItemAtIndex(at);
-    let mut raw = egui::RawInput::default();
-    if let Some(m) = app.services.native_menu.as_mut() {
-        m.raw_input(&mut raw);
-    }
+    let raw = menu_input(&mut app);
     assert!(raw.events.is_empty(), "↩ in the menu is a click: {:?}", raw.events);
     frame(&mut app, raw);
     assert_eq!(app.ui.extras.rulers, !rulers, "↩ on Rulers toggled it");
@@ -193,16 +180,36 @@ fn main() {
     assert!(!checked(&window, rows[0]) && checked(&window, rows[1]), "the active document is checked");
     dequeue(&other());
     window.performActionForItemAtIndex(rows[0]);
-    let mut raw = egui::RawInput::default();
-    if let Some(m) = app.services.native_menu.as_mut() {
-        m.raw_input(&mut raw);
-    }
+    let raw = menu_input(&mut app);
     frame(&mut app, raw);
     assert_eq!(app.session.active_index(), Some(0), "choosing the first row brought it forward");
     let window = submenu(&main_menu(), "Window");
     assert!(checked(&window, rows[0]) && !checked(&window, rows[1]), "the check moved in place");
 
     println!("mac_menu_appkit: ok");
+}
+
+/// Answers a `--list` (nothing for `--ignored`), returning whether it did.
+#[cfg(target_os = "macos")]
+fn answered_listing() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    if !args.iter().any(|a| a == "--list") {
+        return false;
+    }
+    if !args.iter().any(|a| a == "--ignored") {
+        println!("mac_menu_appkit: test");
+    }
+    true
+}
+
+/// What the menu bar queued for egui since the last frame.
+#[cfg(target_os = "macos")]
+fn menu_input(app: &mut photocraft_ui_egui::PhotocraftApp) -> egui::RawInput {
+    let mut raw = egui::RawInput::default();
+    if let Some(m) = app.services.native_menu.as_mut() {
+        m.raw_input(&mut raw);
+    }
+    raw
 }
 
 #[cfg(not(target_os = "macos"))]

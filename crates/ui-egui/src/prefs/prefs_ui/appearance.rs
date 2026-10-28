@@ -172,8 +172,16 @@ pub(super) fn display_scale(pref: prefs::UiScale, native: Option<f32>) -> f32 {
 pub(super) fn sync_display_scale(app: &PhotocraftApp, ctx: &egui::Context) {
     let native = ctx.native_pixels_per_point();
     let native_scale = native.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0);
-    let scale = display_scale(app.session.prefs().interface.ui_scale, native);
+    let pref = app.session.prefs().interface.ui_scale;
+    let scale = auto_zoomed(pref, display_scale(pref, native), crate::theme::auto_zoom());
     ctx.set_zoom_factor(scale / native_scale);
+}
+
+/// The Auto UI scale enlarged by a touch embedder's multiplier (`theme::set_auto_zoom`), so its
+/// controls meet finger sizes; a fixed percentage is the user's own choice and stays as it is.
+pub(super) fn auto_zoomed(pref: prefs::UiScale, scale: f32, zoom: f32) -> f32 {
+    let zoom = if crate::theme::AUTO_ZOOM_RANGE.contains(&zoom) { zoom } else { 1.0 };
+    if pref == prefs::UiScale::Auto { scale * zoom } else { scale }
 }
 
 /// Interface › Show Tooltips and Tools › Show Tooltips (either one off hides them): egui never

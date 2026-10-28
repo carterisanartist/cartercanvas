@@ -184,14 +184,11 @@ fn prefs_body(ui: &mut egui::Ui, f: &mut Map<String, Value>, system: Option<egui
     // from a menu above them.
     let narrow = ui.available_width() < SECTION_LIST_WIDTH + 12.0 + MIN_SETTINGS_WIDTH;
     if narrow && !found.is_empty() {
-        let current = found.iter().find(|(id, _)| *id == section).map_or("General", |(_, title)| *title);
-        egui::ComboBox::from_id_salt("prefs-section").selected_text(tl!(current)).width(ui.available_width()).show_ui(ui, |ui| {
-            for &(id, title) in &found {
-                if ui.selectable_label(section == id, tl!(title)).clicked() {
-                    section = id.to_string();
-                }
-            }
-        });
+        let options: Vec<(String, &str)> = found.iter().map(|&(id, title)| (id.to_string(), title)).collect();
+        let mut pick = section.clone();
+        if crate::widgets::dropdown(ui, "prefs-section", "Section", &mut pick, &options, ui.available_width()) {
+            section = pick;
+        }
         ui.add_space(6.0);
     }
     ui.horizontal_top(|ui| {

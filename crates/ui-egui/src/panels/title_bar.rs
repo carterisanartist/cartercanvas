@@ -22,7 +22,7 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     };
     let right = if caption_right > 0.0 { 0 } else { 10 };
     let bar = egui::Panel::top("title_bar")
-        .exact_size(crate::titlebar::bar_height(app, ui.ctx(), if t.pro { 32.0 } else { 38.0 }))
+        .exact_size(crate::titlebar::bar_height(app, ui.ctx(), if theme::touch(ui.ctx()) { TOUCH_BAR } else if t.pro { 32.0 } else { 38.0 }))
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 }))
         .show(ui, |ui| {
             let full = ui.max_rect();
@@ -84,7 +84,11 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     egui::Rect::from_min_max(egui::pos2((menus_end + TITLE_GAP).min(right_edge), full.top()), egui::pos2(right_edge, full.bottom()))
                 };
                 let mut group_ui = ui.new_child(egui::UiBuilder::new().max_rect(group).layout(crate::direction::trailing()));
-                let controls_end = {
+                let controls_end = if theme::touch(ui.ctx()) {
+                    let ui = &mut group_ui;
+                    touch_actions(app, ui);
+                    if rtl { ui.min_rect().right() } else { ui.min_rect().left() }
+                } else {
                     let ui = &mut group_ui;
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let mut ws = app.ui.workspace.clone();
@@ -186,6 +190,44 @@ pub fn sync_window_title(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
 }
 
+/// The touch layout's bar height and its action buttons' size (points).
+const TOUCH_BAR: f32 = 44.0;
+const TOUCH_BUTTON: f32 = 36.0;
+
+/// The touch layout's far-end actions, from the end inwards: Share (where the platform has a
+/// share sheet), Redo, Undo and Search. They stand in for the workspace switcher and the
+/// appearance toggle, which stay in Window › Workspace and Preferences.
+pub(super) const TOUCH_ACTIONS: [(&str, &str, &str); 4] =
+    [("share", "file.share", "Share"), ("redo-2", "edit.redo", "Redo"), ("undo-2", "edit.undo", "Undo"), ("search", "edit.search", "Search commands")];
+
+fn touch_actions(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.x = 4.0;
+    let mut chosen = None;
+    for (icon, id, tip) in TOUCH_ACTIONS {
+        if id == "file.share" && app.services.share.is_none() {
+            continue;
+        }
+        let on = id == "edit.search" && app.ui.palette_open;
+        let tip = crate::shortcuts::tip_label(app, tip, id);
+        let enabled = crate::menus::is_enabled(app, id);
+        let clicked = ui.add_enabled_ui(enabled, |ui| icons::button_with_icon_size(ui, icon, TOUCH_BUTTON, 20.0, on, &tip)).inner.clicked();
+        if clicked {
+            chosen = Some(id);
+        }
+    }
+    match chosen {
+        Some("edit.search") => app.ui.palette_open = !app.ui.palette_open,
+        Some(id) => {
+            let ctx = ui.ctx().clone();
+            if let Err(e) = crate::menus::invoke(app, &ctx, id, serde_json::json!({})) {
+                app.ui.status = e;
+                app.ui.status_error = true;
+            }
+        }
+        None => {}
+    }
+}
+
 /// Minimum space kept between the window title and the menus or controls beside it.
 const TITLE_GAP: f32 = 16.0;
 
@@ -206,4 +248,72 @@ pub(super) fn title_x(center: f32, left: f32, right: f32, width: f32) -> Option<
         return Some(lo);
     }
     Some((center - width / 2.0).clamp(lo, hi))
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    fn harness(app: PhotocraftApp, touch: bool) -> egui_kittest::Harness<'static, PhotocraftApp> {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 120.0)).build_ui_state(
+            |ui, app| {
+                // The brand fonts are installed a pass after `setup_context`.
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("semibold".into()))) {
+                    title_bar(app, ui);
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Carterware);
+        theme::set_touch(&h.ctx, touch);
+        h.run_steps(4);
+        h
+    }
+
+    /// On a touch screen the bar holds one menu button and finger-sized actions (Search, Undo,
+    /// Redo and, with a share sheet, Share) instead of the desktop's menu titles, workspace
+    /// switcher and appearance toggle.
+    #[test]
+    fn touch_bar_has_one_menu_button_and_touch_actions() {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", serde_json::json!({"width": 16, "height": 16})).unwrap();
+        let desk = harness(app, false);
+        assert!(desk.query_by_label("File").is_some() && desk.query_by_label("Workspace").is_some());
+        assert!(desk.query_by_label_contains("Undo").is_none());
+        drop(desk);
+
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", serde_json::json!({"width": 16, "height": 16})).unwrap();
+        app.services.share = Some(Box::new(|_: &str| Ok(())));
+        let mut h = harness(app, true);
+        assert!(h.query_by_label("File").is_none() && h.query_by_label("Workspace").is_none(), "no desktop menu titles or switcher");
+        h.get_by_label("Menus");
+        for name in ["Search commands", "Undo", "Redo", "Share"] {
+            let button = h.get_by_label_contains(name);
+            let size = button.rect().size();
+            assert!(size.x >= TOUCH_BUTTON && size.y >= TOUCH_BUTTON, "{name}: {size:?}");
+        }
+        // Nothing to undo yet; painting makes Undo live, and tapping it undoes.
+        assert!(egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label_contains("Undo")).is_disabled());
+        h.state_mut().run("paint.bucket", serde_json::json!({"x": 0, "y": 0, "color": "#ff0000"})).unwrap();
+        h.run_steps(2);
+        let before = h.state().session.active().map(|d| d.doc.clone());
+        h.get_by_label_contains("Undo").click();
+        h.run_steps(2);
+        assert_ne!(h.state().session.active().map(|d| d.doc.clone()), before, "Undo ran");
+        assert!(!h.state().ui.status_error, "{}", h.state().ui.status);
+        h.get_by_label_contains("Search commands").click();
+        h.run_steps(2);
+        assert!(h.state().ui.palette_open);
+    }
+
+    /// Without a share sheet the touch bar leaves Share out rather than showing a dead button.
+    #[test]
+    fn touch_bar_omits_share_without_a_share_sheet() {
+        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let h = harness(app, true);
+        assert!(h.query_by_label_contains("Share").is_none());
+        h.get_by_label_contains("Undo");
+    }
 }

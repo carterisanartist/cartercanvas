@@ -91,7 +91,7 @@ final class TouchInputTests: XCTestCase {
     /// its press and release arrive together).
     func testTapOnToolboxPicksTheEraser() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the toolbox position is the iPad layout's") }
-        point(0.0182, 0.347).tap()
+        point(0.0286, 0.514).tap()
         try eventually("the Eraser tool") { (try self.control.call("ui.inspect")["tool"] as? String) == "Eraser" }
     }
 }

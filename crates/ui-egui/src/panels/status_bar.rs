@@ -27,6 +27,8 @@ pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     });
                     return;
                 }
+                let trailing_id = ui.scope_id().with("status-trailing-width");
+                let reserve = ui.data(|d| d.get_temp::<f32>(trailing_id)).unwrap_or(0.0);
                 if let (Some(st), Some(i)) = (app.session.active(), app.session.active_index()) {
                     let (w, h, mode, bits, layers) =
                         (st.doc.size.width, st.doc.size.height, crate::canvas::mode_label(&st.doc), st.doc.depth.bits(), st.doc.layer_count());
@@ -40,19 +42,31 @@ pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                         app.ui.views[i].zoom_anchor = None;
                         app.ui.views[i].fit_pending = false;
                     }
-                    widgets::vline(ui, 16.0);
-                    label(ui, &crate::i18n::fmt(tl!("{mode} Color · {bits} bit"), &[("mode", mode), ("bits", &bits.to_string())]));
-                    widgets::vline(ui, 16.0);
-                    label(ui, &format!("{w} × {h} px"));
-                    widgets::vline(ui, 16.0);
-                    label(ui, &crate::i18n::trn(crate::i18n::current(), layers as u64, "{n} layer", "{n} layers"));
+                    // On a narrow (phone) bar the facts that don't fit before the trailing
+                    // controls are left out, last first, instead of running under them.
+                    let facts = [
+                        crate::i18n::fmt(tl!("{mode} Color · {bits} bit"), &[("mode", mode), ("bits", &bits.to_string())]),
+                        format!("{w} × {h} px"),
+                        crate::i18n::trn(crate::i18n::current(), layers as u64, "{n} layer", "{n} layers"),
+                    ];
+                    for fact in facts {
+                        if !separated_fits(ui, &fact, reserve) {
+                            break;
+                        }
+                        widgets::vline(ui, 16.0);
+                        label(ui, &fact);
+                    }
                 } else {
                     label(ui, tl!("No document"));
                 }
-                if !app.ui.status.is_empty() {
+                let room = ui.available_width() - reserve - separator_w(ui);
+                if !app.ui.status.is_empty() && room >= MIN_STATUS_W {
                     widgets::vline(ui, 16.0);
                     let is_err = app.ui.status_error || app.ui.status.starts_with("Couldn");
-                    ui.label(RichText::new(&app.ui.status).color(if is_err { t.warning } else { t.text_faint }));
+                    let text = RichText::new(&app.ui.status).color(if is_err { t.warning } else { t.text_faint });
+                    ui.allocate_ui_with_layout(vec2(room, control_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(text).truncate());
+                    });
                 }
                 ui.with_layout(crate::direction::trailing(), |ui| {
                     if app.session.active().is_some()
@@ -68,7 +82,27 @@ pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     }
                     crate::background_redraw::status(app, ui);
                     crate::chrome_ui::render_path_status(app, ui);
+                    let used = ui.min_rect().width() + ui.spacing().item_spacing.x;
+                    if (used - reserve).abs() > 0.5 {
+                        ui.data_mut(|d| d.insert_temp(trailing_id, used));
+                        ui.ctx().request_repaint();
+                    }
                 });
             });
         });
+}
+
+/// Narrower than this, a status message is left out rather than truncated to a few letters.
+const MIN_STATUS_W: f32 = 60.0;
+
+/// The width a separator (`widgets::vline`) takes with the spacing on both sides of it.
+fn separator_w(ui: &egui::Ui) -> f32 {
+    9.0 + 2.0 * ui.spacing().item_spacing.x
+}
+
+/// Whether a separator and `text` still fit in the row, leaving `reserve` for the trailing group.
+fn separated_fits(ui: &egui::Ui, text: &str, reserve: f32) -> bool {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let w = ui.painter().layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER).size().x;
+    w + separator_w(ui) <= ui.available_width() - reserve
 }

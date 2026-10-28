@@ -210,7 +210,7 @@ pub fn ios(callbacks: &Callbacks, dirs: &Dirs, dialogs: &PendingDialogs, inbox: 
     let documents = dirs.documents.clone();
     let prefs_read = dirs.prefs_file();
     let prefs_write = dirs.prefs_file();
-    let (dialog_cb, url_cb, set_cb, get_cb) = (callbacks.clone(), callbacks.clone(), callbacks.clone(), callbacks.clone());
+    let (dialog_cb, url_cb, set_cb, get_cb, share_cb) = (callbacks.clone(), callbacks.clone(), callbacks.clone(), callbacks.clone(), callbacks.clone());
     let dialogs = dialogs.clone();
     let inbox = inbox.clone();
     Services {
@@ -239,6 +239,10 @@ pub fn ios(callbacks: &Callbacks, dirs: &Dirs, dialogs: &PendingDialogs, inbox: 
             photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &EncodeOptions::default()).map_err(|e| e.to_string())
         })),
         open_url: Some(Box::new(move |url: &str| url_cb.open_url(url))),
+        share: Some(Box::new(move |path: &str| {
+            if share_cb.share_file(path) { Ok(()) } else { Err("this build has no share sheet".into()) }
+        })),
+        system_quits: true,
         beep: Some(haptic_beep),
         clipboard_set_image: Some(Box::new(move |w: u32, h: u32, px: &[u8]| set_cb.clipboard_set_image(w, h, px))),
         clipboard_get_image: Some(Box::new(move || get_cb.clipboard_get_image())),

@@ -163,10 +163,12 @@ fn legacy(app: &PhotocraftApp) -> Layout<String> {
 
 /// The native dock's arrangement as a craft-ui layout: the canvas beside one dock column of the
 /// shown groups, top to bottom, with their tab order, selected tab and user-set heights. The
-/// Studio themes float Properties over the canvas's top right corner. `all` includes the groups
-/// that are not shown, with every tab.
+/// Studio themes float Properties over the canvas's top right corner, except in the touch
+/// layout, which docks it with the other groups. `all` includes the groups that are not shown,
+/// with every tab.
 fn legacy_layout(app: &PhotocraftApp, all: bool) -> Layout<String> {
     let pro = app.ui.theme.is_pro();
+    let card = !pro && !app.ui.touch;
     let mut groups = Vec::new();
     let mut floating = Vec::new();
     for group in app.ui.dock.order().into_iter().filter(|g| all || g.shown(&app.ui.panels)) {
@@ -178,7 +180,7 @@ fn legacy_layout(app: &PhotocraftApp, all: bool) -> Layout<String> {
         }
         let selected = *group.tab_mut(&mut app.ui.dock_tabs.clone());
         let active = labels.get(selected).and_then(|label| normalize(label)).and_then(|id| panels.iter().position(|p| p == id)).unwrap_or(0);
-        if group == Group::Properties && !pro {
+        if group == Group::Properties && card {
             floating.push(Floating::single(panels, active, studio_properties_rect(app)).with_id(PROPERTIES_WINDOW));
             continue;
         }
@@ -576,10 +578,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     style.tab_height = if t.pro { 28.0 } else { 40.0 };
     style.min_pane = 0.0;
     style.background = t.card;
-    // Studio themes leave the strip transparent over the dock's card; a floating group has no
-    // card behind it, so the canvas showed through its titles (#4509).
-    style.tab_background = if t.tab_strip.a() == 0 { t.card } else { t.tab_strip };
-    style.active_background = t.card;
+    (style.tab_background, style.active_background) = tab_backgrounds(&t);
     style.text = t.text;
     style.inactive_text = t.text_dim;
     style.border = egui::Stroke::new(1.0, t.card_border);
@@ -803,6 +802,16 @@ fn native_dock_width(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
 }
 
+/// A tab group's strip and its active tab. Studio themes leave the strip transparent over the
+/// dock's card; a floating group has no card behind it, so the canvas showed through its titles
+/// (#4509). The active tab is the card; where the strip is the card's colour too, it takes the
+/// accent tint, or it would only differ from the others by a slightly brighter title.
+fn tab_backgrounds(t: &crate::theme::Tokens) -> (egui::Color32, egui::Color32) {
+    let strip = if t.tab_strip.a() == 0 { t.card } else { t.tab_strip };
+    let active = if strip == t.card { t.card.blend(t.accent_soft) } else { t.card };
+    (strip, active)
+}
+
 /// `layout` as drawn: a dock group whose panels are all collapsed shows only its tab strip.
 fn presented(mut layout: Layout<String>, collapsed: &std::collections::HashSet<String>) -> Layout<String> {
     let mut pending: Vec<&mut Node<String>> = layout.root.iter_mut().collect();
@@ -821,9 +830,12 @@ fn presented(mut layout: Layout<String>, collapsed: &std::collections::HashSet<S
 }
 
 /// `layout` as the compact layout draws it: the canvas alone, under the floating sheet. The
-/// docked panels keep their places for when the window is wide again.
+/// docked panels, and the Studio themes' Properties card (which would cover a phone's canvas;
+/// the rail opens Properties in the sheet instead), keep their places for when the window is
+/// wide again.
 fn compact_presented(layout: Layout<String>) -> Layout<String> {
-    Layout { root: Some(Node::Tabs { panels: vec![CANVAS.to_owned()], active: 0 }), floating: layout.floating }
+    let floating = layout.floating.into_iter().filter(|window| window.id != PROPERTIES_WINDOW).collect();
+    Layout { root: Some(Node::Tabs { panels: vec![CANVAS.to_owned()], active: 0 }), floating }
 }
 
 /// The compact layout's sheet in the dock area `area`: its full width, over the bottom half
@@ -945,6 +957,16 @@ impl PhotocraftApp {
     /// The phone layout is on ([`Self::set_compact`]).
     pub fn compact(&self) -> bool {
         self.ui.compact
+    }
+
+    /// Switches the touch layout ([`crate::state::UiState::touch`]) on or off for `ctx`: an
+    /// embedder on a touch screen turns it on once, before the first frame.
+    pub fn set_touch(&mut self, ctx: &egui::Context, on: bool) {
+        crate::theme::set_touch(ctx, on);
+        if self.ui.touch != on {
+            self.ui.touch = on;
+            self.ui.docking_generation = self.ui.docking_generation.wrapping_add(1);
+        }
     }
 }
 

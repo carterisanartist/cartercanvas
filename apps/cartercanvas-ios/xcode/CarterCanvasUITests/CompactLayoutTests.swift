@@ -56,9 +56,9 @@ final class CompactLayoutTests: XCTestCase {
     }
 
     // The rail's buttons at the right edge, top to bottom.
-    private let railX: CGFloat = 422
-    private let colorY: CGFloat = 216
-    private let layersY: CGFloat = 248
+    private let railX: CGFloat = 414
+    private let colorY: CGFloat = 262
+    private let layersY: CGFloat = 302
 
     func testLayoutFollowsTheWidth() throws {
         XCTAssertEqual(try inspect()["compact"] as? Bool, isPhone, "phones in portrait use the compact layout, iPads the dock")
@@ -77,13 +77,17 @@ final class CompactLayoutTests: XCTestCase {
         try eventually("the sheet to close") { try sheet().isEmpty }
     }
 
+    /// Both touch layouts keep the menus behind one button: the iPhone 17 Pro Max's positions,
+    /// and the 13-inch iPad Pro's (1032 × 1376 pt).
     func testMenuButtonRunsAMenuCommand() throws {
-        guard isPhone else { throw XCTSkip("the menu button is the phone layout's") }
-        at(59, 78).tap()
+        let (menu, file, new): ((CGFloat, CGFloat), (CGFloat, CGFloat), (CGFloat, CGFloat)) =
+            isPhone ? ((70, 86), (70, 127), (289, 151)) : ((77, 26), (77, 70), (314, 70))
+        // The menu button, File, then File › New….
+        at(menu.0, menu.1).tap()
         Thread.sleep(forTimeInterval: 0.5)
-        at(70, 114).tap()
+        at(file.0, file.1).tap()
         Thread.sleep(forTimeInterval: 0.5)
-        at(268, 136).tap()
+        at(new.0, new.1).tap()
         try eventually("File › New's dialog") {
             let dialogs = try inspect()["dialogs"] as? [[String: Any]] ?? []
             return !dialogs.isEmpty

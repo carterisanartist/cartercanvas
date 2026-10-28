@@ -238,6 +238,9 @@ pub type AutomationCommandFn = Box<dyn Fn(&str, &Value) -> Result<(), String>>;
 /// Open a URL in the system browser (native) — reliable cross-platform, unlike `ctx.open_url`.
 pub type OpenUrlFn = Box<dyn Fn(&str) -> Result<(), String>>;
 
+/// Offer a written file (its path) through the OS share sheet (File › Share…).
+pub type ShareFn = Box<dyn Fn(&str) -> Result<(), String>>;
+
 pub type EncodePngFn = Box<dyn Fn(u32, u32, &[u8]) -> Result<Vec<u8>, String>>;
 
 /// Put an RGBA8 image (width, height, pixels) on the OS clipboard.
@@ -365,6 +368,12 @@ pub struct Services {
     pub encode_png: Option<EncodePngFn>,
     /// Open a URL in the system browser (native). Falls back to `ctx.open_url` (web) when unset.
     pub open_url: Option<OpenUrlFn>,
+    /// The OS share sheet (iPhone and iPad): File › Share… exports the document in the Quick
+    /// Export format and hands it over. `None` hides the command.
+    pub share: Option<ShareFn>,
+    /// The OS closes the app itself (iPhone and iPad): File › Exit is left out of the menus and
+    /// does nothing from a shortcut.
+    pub system_quits: bool,
     /// Preferences ▸ General ▸ Beep When Done: the platform's default beep, played when a
     /// background job finishes successfully. `None` in the web build (and in tests).
     pub beep: Option<fn()>,

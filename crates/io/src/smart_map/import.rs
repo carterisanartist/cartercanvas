@@ -775,14 +775,13 @@ pub(super) fn gallery_item(f: &SmartFilter) -> Result<Descriptor, String> {
         let key = e.get("filter").and_then(J::as_str).ok_or("an effect has no `filter`")?;
         let g = GALLERY_EFFECTS.iter().find(|g| g.key == key).ok_or_else(|| format!("gallery effect `{key}` has no PSD equivalent"))?;
         let params = e.get("params").filter(|v| v.is_object()).unwrap_or(e);
-        if let Some(k) = params.as_object().and_then(|o| {
-            o.keys().find(|k| {
-                !is_meta(k)
-                    && !["filter", "params", "visible"].contains(&k.as_str())
-                    && !g.settings.iter().any(|(_, ours)| ours == k)
-                    && !(key == "halftonePattern" && *k == "patternType")
-            })
-        }) {
+        let known = |k: &String| {
+            is_meta(k)
+                || ["filter", "params", "visible"].contains(&k.as_str())
+                || g.settings.iter().any(|(_, ours)| ours == k)
+                || (key == "halftonePattern" && k == "patternType")
+        };
+        if let Some(k) = params.as_object().and_then(|o| o.keys().find(|k| !known(k))) {
             return Err(format!("gallery setting `{key}.{k}` has no PSD equivalent"));
         }
         let defaults = photocraft_algo::GalleryFilter::from_key(key).map(photocraft_algo::GalleryEffect::new);

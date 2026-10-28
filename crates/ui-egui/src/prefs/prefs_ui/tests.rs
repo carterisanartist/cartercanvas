@@ -858,6 +858,21 @@ fn auto_scale_preserves_system_scale() {
     assert_eq!(display_scale(Auto, Some(-2.0)), 1.0);
 }
 
+/// A touch embedder's multiplier enlarges only the Auto scale; a fixed percentage is the user's
+/// choice, and a zoom outside the accepted range (or not a number) is ignored.
+#[test]
+fn touch_auto_zoom_enlarges_only_the_auto_scale() {
+    use prefs::UiScale::{Auto, P150};
+    assert_eq!(auto_zoomed(Auto, 3.0, 1.2), 3.0 * 1.2);
+    assert_eq!(auto_zoomed(P150, 1.5, 1.2), 1.5);
+    for bad in [0.0, -1.0, 9.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(auto_zoomed(Auto, 2.0, bad), 2.0, "{bad}");
+    }
+    assert!(!crate::theme::set_auto_zoom(f32::NAN));
+    assert!(!crate::theme::set_auto_zoom(0.1));
+    assert_eq!(crate::theme::auto_zoom(), 1.0, "a rejected zoom leaves the default");
+}
+
 #[test]
 fn scale_preferences_and_monitor_changes_apply_live() {
     let (mut app, _) = app_with_store();

@@ -92,6 +92,45 @@ fn compact_presentation_draws_only_the_canvas_and_the_sheet() {
     assert!(layout.floating.iter().any(|window| window.contains(&"layers".to_owned())));
 }
 
+/// The card-layout themes float Properties over the canvas; on a phone that card would cover
+/// it, so the compact layout leaves it out and the rail opens Properties in the sheet.
+#[test]
+fn compact_layout_keeps_the_properties_card_off_the_canvas() {
+    let mut app = app();
+    app.ui.theme = crate::theme::ThemeKind::Carterware;
+    let wide = legacy(&app);
+    assert!(wide.floating.iter().any(|window| window.id == PROPERTIES_WINDOW && window.contains(&"properties".to_owned())), "the wide layout floats the card");
+    app.set_compact(true);
+    assert!(compact_presented(legacy(&app)).floating.is_empty(), "nothing over the phone's canvas");
+    rail_click(&mut app, Group::Properties);
+    assert!(shown_in_sheet(&app, "properties"), "the rail opens Properties in the sheet");
+    let shown = compact_presented(app.ui.docking.clone().unwrap().layout);
+    assert!(shown.floating.iter().all(|window| window.id != PROPERTIES_WINDOW));
+    assert!(shown.floating.iter().any(|window| window.contains(&"properties".to_owned())));
+    rail_click(&mut app, Group::Properties);
+    assert!(sheet(&app).is_empty());
+}
+
+/// On a tablet the touch layout docks Properties with the other groups instead of floating the
+/// card over the canvas; without touch the card floats again.
+#[test]
+fn touch_layout_docks_properties_with_the_other_groups() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    app.ui.theme = crate::theme::ThemeKind::Carterware;
+    let generation = app.ui.docking_generation;
+    app.set_touch(&ctx, true);
+    assert!(crate::theme::touch(&ctx) && app.ui.touch);
+    assert_ne!(app.ui.docking_generation, generation, "the dock lays itself out again");
+    let layout = legacy(&app);
+    assert!(layout.floating.is_empty(), "nothing floats over the canvas: {:?}", layout.floating);
+    assert!(in_dock_column(&layout, "properties") && in_dock_column(&layout, "adjustments"));
+    assert!(in_dock_column(&layout, "layers"));
+    app.set_touch(&ctx, false);
+    assert!(!crate::theme::touch(&ctx));
+    assert!(legacy(&app).floating.iter().any(|window| window.id == PROPERTIES_WINDOW), "the desktop card is back");
+}
+
 #[test]
 fn the_sheet_spans_the_dock_area_bottom() {
     let area = egui::Rect::from_min_max(egui::pos2(40.0, 100.0), egui::pos2(400.0, 900.0));

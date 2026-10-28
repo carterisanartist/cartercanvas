@@ -269,8 +269,12 @@ final class HostServices: NSObject {
         guard let presenter = topController() else { return }
         let sheet = UIActivityViewController(activityItems: [URL(fileURLWithPath: path)], applicationActivities: nil)
         if let pop = sheet.popoverPresentationController, let view = controller?.view {
+            // The top bar's Share button: its last button, at the trailing end of the bar.
+            let top = view.safeAreaInsets.top
+            let trailing = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.minX + 12 : view.bounds.maxX - 56
             pop.sourceView = view
-            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.minY + 44, width: 1, height: 1)
+            pop.sourceRect = CGRect(x: trailing, y: view.bounds.minY + top + 4, width: 44, height: 48)
+            pop.permittedArrowDirections = .up
         }
         presenter.present(sheet, animated: true)
     }

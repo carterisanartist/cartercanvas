@@ -51,8 +51,8 @@ pub use fields::{
 };
 pub(crate) use panel::body_margin;
 pub use panel::{
-    FOOTER_BAR, chevron_icon, drop_line, footer_height, hairline, panel_footer, panel_menu_button, pill_tab, section_label, set_touch_rows,
-    style_spectrum_popup_menu, surface, touch_rows, vline,
+    FOOTER_BAR, chevron_icon, drop_line, footer_height, hairline, panel_footer, panel_menu_button, pill_tab, section_label,
+    style_spectrum_popup_menu, surface, vline,
 };
 pub use scrub::{scrub_label, scrub_option_icon, scrub_option_label};
 #[cfg(test)]

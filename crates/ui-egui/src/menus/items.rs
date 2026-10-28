@@ -40,6 +40,7 @@ pub fn is_live(id: &str) -> bool {
 /// catalogue spells it differently (Filter › "Other…").
 const PLACE_AFTER: &[(&str, &str)] = &[
     ("file.newFromClipboard", "file.new"),
+    ("file.share", "file.revert"),
     ("filter.render.relight", "filter.render.lightingEffects"),
     ("view.resetView", "view.flipHorizontal"),
     ("filter.other.colorToAlpha", "filter.other.offset"),
@@ -226,6 +227,13 @@ pub fn menu_items(app: &PhotocraftApp) -> Vec<MenuItem> {
         items.retain(|i| !prefs.menus.is_hidden(&i.id));
     }
     items.retain(|i| !crate::links::hidden(&i.id));
+    // File › Share… only where the platform has a share sheet.
+    if app.services.share.is_none() {
+        items.retain(|i| i.id != "file.share");
+    }
+    if app.services.system_quits {
+        items.retain(|i| i.id != "file.exit");
+    }
     if prefs.interface.show_menu_colors {
         for it in &mut items {
             it.color = prefs.menus.colors.get(&it.id).cloned();

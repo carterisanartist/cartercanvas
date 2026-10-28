@@ -70,7 +70,7 @@ mod shortcuts;
 mod startup;
 
 #[cfg(test)]
-use appearance::{DARK_THEME_OPTIONS, LIGHT_THEME_OPTIONS, display_scale, favorite_theme_groups, selected_theme};
+use appearance::{DARK_THEME_OPTIONS, LIGHT_THEME_OPTIONS, auto_zoomed, display_scale, favorite_theme_groups, selected_theme};
 pub(crate) use appearance::{appearance_context_menu, cycle_appearance, step_brightness, sync_appearance};
 pub use appearance::{canvas_style, pasteboard_color};
 pub use dialogs::{

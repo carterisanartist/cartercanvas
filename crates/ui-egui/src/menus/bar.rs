@@ -19,7 +19,9 @@ pub fn menu_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> f32 {
     let lang = crate::i18n::current();
     let mut clicked: Option<String> = None;
     let t = crate::theme::Tokens::get(ui.ctx());
-    let compact = app.ui.compact;
+    // The phone layout and touch screens hold every menu under one button.
+    let touch = crate::theme::touch(ui.ctx());
+    let compact = app.ui.compact || touch;
     let mut nav = crate::menu_nav::Nav::load(ui.ctx());
     // The keyboard on the bar (#4988): Alt / F10 focus, Alt+letter, mnemonics.
     let mut keys = crate::menu_keys::Keys::load(ui.ctx());
@@ -43,12 +45,12 @@ pub fn menu_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> f32 {
             ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
             nav.bar_bottom = Some(ui.max_rect().bottom());
             if compact {
-                // The phone layout: one title holds the menus, each a submenu of it.
-                let size = egui::vec2(34.0, ui.available_height().clamp(24.0, 32.0));
+                // One title holds the menus, each a submenu of it.
+                let size = egui::vec2(if touch { 40.0 } else { 34.0 }, ui.available_height().clamp(24.0, 32.0));
                 let (rect, title) = ui.allocate_exact_size(size, egui::Sense::click());
                 let lit = title.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&title));
                 if lit {
-                    ui.painter().rect_filled(rect.shrink(2.0), 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    ui.painter().rect_filled(rect.shrink(2.0), t.radius_sm, ui.visuals().widgets.hovered.weak_bg_fill);
                 }
                 let ink = egui::Stroke::new(1.6, if lit { t.text } else { t.text_dim });
                 for dy in [-5.0, 0.0, 5.0] {

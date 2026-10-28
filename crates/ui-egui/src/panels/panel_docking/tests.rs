@@ -891,3 +891,16 @@ fn the_native_dock_width_sizes_the_default_column() {
     assert_eq!(columns[0].width, 380.0);
     assert!(h.ctx.data_mut(|data| data.get_persisted::<egui::PanelState>(key)).is_none(), "taken once");
 }
+
+/// In every theme a tab group's active tab stands out from its strip by more than its title,
+/// and neither lets the canvas show through a floating group.
+#[test]
+fn the_active_tab_stands_out_from_the_strip_in_every_theme() {
+    for kind in crate::theme::ThemeKind::ALL {
+        let t = crate::theme::Tokens::for_kind(kind);
+        let (strip, active) = tab_backgrounds(&t);
+        assert!(strip.a() == 255 && active.a() == 255, "{kind:?}: {strip:?} {active:?}");
+        let diff: i32 = [(strip.r(), active.r()), (strip.g(), active.g()), (strip.b(), active.b())].iter().map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).sum();
+        assert!(diff >= 18, "{kind:?}: strip {strip:?} and active tab {active:?} look alike");
+    }
+}

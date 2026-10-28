@@ -139,10 +139,16 @@ fn pro_light_gray_and_light_themes() {
 }
 
 #[test]
-fn carterware_is_the_brand_palette_on_the_pro_layout() {
+fn carterware_is_the_brand_palette_on_the_rounded_card_layout() {
     let kind = ThemeKind::Carterware;
     let t = Tokens::for_kind(kind);
-    assert!(t.pro && t.dark() && !t.bevel && kind.is_pro() && kind.is_dark());
+    // Its own look rather than the Pro grammar: rounded cards, round colour chips, borderless tabs.
+    assert!(!t.pro && t.round_chips && t.dark() && !t.bevel && !kind.is_pro() && kind.is_dark());
+    assert_eq!(t.radius_lg, 18.0, "BRAND.md's 18 px card radius");
+    assert!(t.radius_sm >= 8.0 && t.radius > t.radius_sm && t.radius_lg > t.radius);
+    assert_eq!((t.tab_strip, t.row_selected), (Color32::TRANSPARENT, Color32::TRANSPARENT));
+    assert_eq!(t.canvas, Color32::from_rgb(0x09, 0x04, 0x06));
+    assert_eq!(t.chrome, Color32::from_rgb(0x12, 0x06, 0x0A), "BRAND.md's elevated surface");
     assert_eq!(t.accent, Color32::from_rgb(0xE4, 0x00, 0x2B));
     assert_eq!(t.primary_bg, t.accent);
     assert_eq!(t.canvas, Color32::from_rgb(0x09, 0x04, 0x06));
@@ -153,7 +159,7 @@ fn carterware_is_the_brand_palette_on_the_pro_layout() {
     assert_eq!((kind.id(), kind.label()), ("carterware", "Carterware"));
     assert_eq!(ThemeKind::from_name("Carterware"), Some(kind));
     assert!(ThemeKind::ALL.contains(&kind));
-    for bg in [t.card, t.chrome, t.dock, t.field, t.hover, t.pressed, t.row_selected, t.tab_strip] {
+    for bg in [t.card, t.chrome, t.dock, t.field, t.hover, t.pressed, t.canvas] {
         assert!(contrast(t.text, bg) >= 4.5, "text on {bg:?}: {}", contrast(t.text, bg));
         assert!(contrast(t.icon, bg) >= 3.0, "icon on {bg:?}");
         assert!(contrast(t.text_dim, bg) >= 3.0, "dim text on {bg:?}");
@@ -380,4 +386,28 @@ fn breeze_themes_parse_and_meet_text_contrast() {
         }
         assert!(contrast(t.caption_close_text, t.caption_close) >= 4.5, "{kind:?}: close button glyph");
     }
+}
+
+/// The touch layout belongs to one egui context (an embedder's), survives theme changes and
+/// turns off cleanly; another context keeps the desktop metrics.
+#[test]
+fn touch_layout_is_per_context_and_survives_a_theme_change() {
+    let (ctx, other) = (egui::Context::default(), egui::Context::default());
+    apply(&ctx, ThemeKind::Carterware);
+    apply(&other, ThemeKind::Carterware);
+    let desktop = egui::style::Interaction::default().interact_radius;
+    assert!(!touch(&ctx));
+    set_touch(&ctx, true);
+    assert!(touch(&ctx) && !touch(&other));
+    assert_eq!(Tokens::get(&ctx).kind, ThemeKind::Carterware, "turning touch on keeps the theme");
+    for kind in [ThemeKind::Carterware, ThemeKind::Pro, ThemeKind::Studio] {
+        apply(&ctx, kind);
+        let s = ctx.global_style();
+        assert_eq!(s.interaction.interact_radius, TOUCH_INTERACT_RADIUS, "{kind:?}");
+        assert!(s.spacing.scroll.floating_width >= TOUCH_SCROLL_WIDTH && s.spacing.scroll.bar_width >= TOUCH_SCROLL_WIDTH, "{kind:?}");
+    }
+    assert_eq!(other.global_style().interaction.interact_radius, desktop);
+    set_touch(&ctx, false);
+    assert_eq!(ctx.global_style().interaction.interact_radius, desktop);
+    assert!(ctx.global_style().spacing.scroll.floating_width < TOUCH_SCROLL_WIDTH);
 }

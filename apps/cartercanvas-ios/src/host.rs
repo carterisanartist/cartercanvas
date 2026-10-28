@@ -113,11 +113,12 @@ impl Host {
         let services = services::ios(&callbacks, &dirs, &dialogs, &inbox);
         PhotocraftApp::install_type_reset_hooks(&ctx);
         crate::brand::install();
+        photocraft_ui_egui::theme::set_auto_zoom(touch_zoom(viewport.size_points()));
         PhotocraftApp::setup_context(&ctx, ThemeKind::Carterware);
-        photocraft_ui_egui::widgets::set_touch_rows(true);
         let mut app = PhotocraftApp::new(Session::new(), services);
         app.background_jobs = true;
         app.set_theme(&ctx, ThemeKind::Carterware);
+        app.set_touch(&ctx, true);
         app.perf.gpu_info.set_adapter(&rs.adapter.get_info());
         app.perf.gpu_info.preference = "metal".into();
         app.perf.gpu_info.selected = "metal".into();
@@ -161,6 +162,7 @@ impl Host {
     pub fn resize(&mut self, viewport: Viewport) {
         if viewport != self.viewport {
             self.viewport = viewport;
+            photocraft_ui_egui::theme::set_auto_zoom(touch_zoom(viewport.size_points()));
             self.surface_config.width = viewport.width_px.max(1);
             self.surface_config.height = viewport.height_px.max(1);
             self.surface.configure(&self.rs.device, &self.surface_config);
@@ -290,10 +292,13 @@ impl Host {
     }
 
     fn raw_input(&mut self, now: f64, time: f64) -> egui::RawInput {
-        let size = self.viewport.size_points();
+        // The host measures in UIKit points; egui's points are those divided by the UI zoom
+        // (Interface › UI Scale, enlarged for touch by `touch_zoom`).
+        let zoom = ui_zoom(self.ctx.zoom_factor());
+        let size = self.viewport.size_points() / zoom;
         let rect = Rect::from_min_size(Pos2::ZERO, size);
         let mut raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
-        let [top, left, bottom, right] = self.viewport.insets;
+        let [top, left, bottom, right] = self.viewport.insets.map(|v| v / zoom);
         raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
         raw.viewports.insert(
             ViewportId::ROOT,
@@ -310,7 +315,7 @@ impl Host {
         raw.max_texture_side = Some(self.rs.device.limits().max_texture_dimension_2d as usize);
         raw.time = Some(time);
         raw.predicted_dt = 1.0 / 120.0;
-        raw.events = self.input.take_events(now);
+        raw.events = self.input.take_events(now).into_iter().map(|e| to_ui_points(e, zoom)).collect();
         raw.focused = self.focused;
         raw.system_theme = Some(egui::Theme::Dark);
         raw
@@ -432,6 +437,41 @@ impl Host {
     }
 }
 
+/// Interface › UI Scale › Auto on a touch screen: every control a little larger than on the
+/// desktop on a phone-sized view, and larger again on an iPad-sized one, so buttons, rows and
+/// fields meet finger sizes while keeping their proportions. `view` is the view in UIKit points.
+pub fn touch_zoom(view: egui::Vec2) -> f32 {
+    if view.x.min(view.y) >= TABLET_SHORT_SIDE { TABLET_ZOOM } else { PHONE_ZOOM }
+}
+
+/// A view at least this wide and tall (points) is an iPad's full screen or a large window on one.
+const TABLET_SHORT_SIDE: f32 = 700.0;
+const TABLET_ZOOM: f32 = 1.2;
+const PHONE_ZOOM: f32 = 1.1;
+
+/// egui's zoom factor, or 1 where it isn't a usable number.
+fn ui_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 }
+}
+
+/// An input event from the host (UIKit points) in egui's points, at UI zoom `zoom`.
+fn to_ui_points(event: egui::Event, zoom: f32) -> egui::Event {
+    let zoom = ui_zoom(zoom);
+    if zoom == 1.0 {
+        return event;
+    }
+    let p = |pos: Pos2| Pos2::new(pos.x / zoom, pos.y / zoom);
+    match event {
+        egui::Event::PointerMoved(pos) => egui::Event::PointerMoved(p(pos)),
+        egui::Event::PointerButton { pos, button, pressed, modifiers } => egui::Event::PointerButton { pos: p(pos), button, pressed, modifiers },
+        egui::Event::Touch { device_id, id, phase, pos, force } => egui::Event::Touch { device_id, id, phase, pos: p(pos), force },
+        egui::Event::MouseWheel { source, unit: egui::MouseWheelUnit::Point, delta, phase, modifiers } => {
+            egui::Event::MouseWheel { source, unit: egui::MouseWheelUnit::Point, delta: delta / zoom, phase, modifiers }
+        }
+        other => other,
+    }
+}
+
 fn surface_configuration(surface: &wgpu::Surface<'_>, rs: &RenderState, viewport: Viewport) -> Result<wgpu::SurfaceConfiguration, String> {
     let mut config = surface
         .get_default_config(&rs.adapter, viewport.width_px.max(1), viewport.height_px.max(1))
@@ -500,5 +540,41 @@ impl Readback {
         }
         self.buffer.unmap();
         Ok(egui::ColorImage::from_rgba_unmultiplied([self.width as usize, self.height as usize], &rgba))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touch_zoom_follows_the_views_short_side() {
+        assert_eq!(touch_zoom(vec2(440.0, 956.0)), PHONE_ZOOM, "iPhone portrait");
+        assert_eq!(touch_zoom(vec2(956.0, 440.0)), PHONE_ZOOM, "iPhone landscape");
+        assert_eq!(touch_zoom(vec2(1032.0, 1376.0)), TABLET_ZOOM, "iPad Pro 13");
+        assert_eq!(touch_zoom(vec2(744.0, 1133.0)), TABLET_ZOOM, "iPad mini");
+        assert_eq!(touch_zoom(vec2(320.0, 1376.0)), PHONE_ZOOM, "Slide Over");
+        assert_eq!(touch_zoom(vec2(0.0, 0.0)), PHONE_ZOOM, "not laid out yet");
+        assert!(photocraft_ui_egui::theme::AUTO_ZOOM_RANGE.contains(&TABLET_ZOOM) && photocraft_ui_egui::theme::AUTO_ZOOM_RANGE.contains(&PHONE_ZOOM));
+    }
+
+    #[test]
+    fn host_points_become_ui_points_at_the_zoom() {
+        let m = egui::Modifiers::NONE;
+        let near = |a: Pos2, b: Pos2| (a - b).length() < 1e-4;
+        let egui::Event::PointerMoved(pos) = to_ui_points(egui::Event::PointerMoved(Pos2::new(120.0, 60.0)), 1.2) else { panic!("still a move") };
+        assert!(near(pos, Pos2::new(100.0, 50.0)), "{pos:?}");
+        let press = egui::Event::PointerButton { pos: Pos2::new(24.0, 48.0), button: egui::PointerButton::Primary, pressed: true, modifiers: m };
+        let egui::Event::PointerButton { pos, button, pressed, .. } = to_ui_points(press, 1.2) else { panic!("still a press") };
+        assert!(near(pos, Pos2::new(20.0, 40.0)) && button == egui::PointerButton::Primary && pressed, "{pos:?}");
+        let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(7), phase: egui::TouchPhase::Move, pos: Pos2::new(33.0, 66.0), force: None };
+        let egui::Event::Touch { pos, .. } = to_ui_points(touch, 1.1) else { panic!("still a touch") };
+        assert!((pos.x - 30.0).abs() < 1e-4 && (pos.y - 60.0).abs() < 1e-4);
+        let wheel = egui::Event::MouseWheel { source: egui::MouseWheelSource::Unknown, unit: egui::MouseWheelUnit::Point, delta: vec2(12.0, -24.0), phase: egui::TouchPhase::Move, modifiers: m };
+        let egui::Event::MouseWheel { delta, .. } = to_ui_points(wheel, 1.2) else { panic!("still a wheel") };
+        assert!((delta - vec2(10.0, -20.0)).length() < 1e-4);
+        // An unusable zoom leaves the event as it came; events without a position pass through.
+        assert_eq!(to_ui_points(egui::Event::PointerMoved(Pos2::new(5.0, 5.0)), f32::NAN), egui::Event::PointerMoved(Pos2::new(5.0, 5.0)));
+        assert_eq!(to_ui_points(egui::Event::Zoom(1.5), 1.2), egui::Event::Zoom(1.5));
     }
 }

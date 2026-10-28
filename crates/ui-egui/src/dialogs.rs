@@ -1196,7 +1196,8 @@ mod preference_resize_tests {
     #[test]
     fn dialogs_fit_a_phone_width_window_in_the_compact_layout() {
         let size = egui::vec2(440.0, 956.0);
-        let open: [(&str, fn(&mut PhotocraftApp)); 3] = [
+        type Open = fn(&mut PhotocraftApp);
+        let open: [(&str, Open); 3] = [
             ("About", |app| {
                 app.ui.open_dialog(DialogKind::About, Default::default());
             }),

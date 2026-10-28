@@ -130,6 +130,7 @@ pub static ICONS: &[(&str, &[u8])] = &[
     ("scissors", include_bytes!("../../../assets/icons/scissors.svg")),
     ("search", include_bytes!("../../../assets/icons/search.svg")),
     ("settings", include_bytes!("../../../assets/icons/settings.svg")),
+    ("share", include_bytes!("../../../assets/icons/share.svg")),
     ("slash", include_bytes!("../../../assets/icons/slash.svg")),
     ("slice-knife", include_bytes!("../../../assets/icons/slice-knife.svg")),
     ("slice-select", include_bytes!("../../../assets/icons/slice-select.svg")),
