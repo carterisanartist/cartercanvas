@@ -353,20 +353,31 @@ pub(crate) fn command(app: &mut PhotocraftApp, id: &str, params: &Value) -> Opti
         return Some(group_command(app, params));
     }
     if let Some(panel) = id.strip_prefix("window.panel.").or_else(|| id.strip_prefix("window.toggle.")).and_then(normalize) {
-        if app.ui.docking.is_none() && panel != "brushes" {
+        if app.ui.docking.is_none() && panel != "brushes" && !app.ui.compact {
             return None;
         }
         let layout = app.ui.docking.as_ref().map(|workspace| &workspace.layout);
         let showing = layout.is_some_and(|layout| layout.contains(&panel.to_string()));
         let show = match params.get("show").or_else(|| params.get("on")) {
+            // The compact layout shows only the sheet: a panel docked out of sight is not shown.
+            None if app.ui.compact => !(in_sheet(app, panel) && layout.is_some_and(|layout| panel_active(layout, panel))),
             None => !showing || layout.is_some_and(|layout| !panel_active(layout, panel) || collapsed_members(app, layout).contains(panel)),
             Some(value) => match value.as_bool() {
                 Some(show) => show,
                 None => return Some(Err("show must be a boolean".into())),
             },
         };
+        if app.ui.compact {
+            return Some(if show { open_sheet(app, panel) } else { close_sheet(app) });
+        }
         let id = if show { "window.panel.activate" } else { "window.panel.close" };
         return Some(dock_command(app, id, &json!({"panel": panel})));
+    }
+    if app.ui.compact
+        && matches!(id, "window.panel" | "window.panel.activate")
+        && let Some(panel) = params.get("panel").and_then(Value::as_str).and_then(normalize)
+    {
+        return Some(open_sheet(app, panel));
     }
     let id = match id {
         "window.panel" if app.ui.docking.is_some() => "window.panel.activate",
@@ -547,10 +558,14 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         set_dock_width(app, width.clamp(*range.start(), *range.end()));
     }
     native_dock_width(app, ui.ctx());
+    if app.ui.compact {
+        fit_sheet(app, ui.max_rect());
+    }
     let layout = match &app.ui.docking {
         Some(workspace) => workspace.layout.clone(),
         None => legacy(app),
     };
+    let layout = if app.ui.compact { compact_presented(layout) } else { layout };
     let collapsed = collapsed_members(app, &layout);
     let layout = presented(layout, &collapsed);
     let fillers = fillers(&layout);
@@ -805,6 +820,136 @@ fn presented(mut layout: Layout<String>, collapsed: &std::collections::HashSet<S
     layout
 }
 
+/// `layout` as the compact layout draws it: the canvas alone, under the floating sheet. The
+/// docked panels keep their places for when the window is wide again.
+fn compact_presented(layout: Layout<String>) -> Layout<String> {
+    Layout { root: Some(Node::Tabs { panels: vec![CANVAS.to_owned()], active: 0 }), floating: layout.floating }
+}
+
+/// The compact layout's sheet in the dock area `area`: its full width, over the bottom half
+/// (at least 200 points tall, at most 480).
+fn sheet_rect(area: egui::Rect) -> [f32; 4] {
+    const MARGIN: f32 = 6.0;
+    let height = (area.height() * 0.48).clamp(200.0_f32.min(area.height() - 2.0 * MARGIN), 480.0).max(0.0);
+    [area.left() + MARGIN, area.bottom() - MARGIN - height, (area.width() - 2.0 * MARGIN).max(0.0), height]
+}
+
+/// Keeps the sheet on the dock area `area` as it changes (rotation, Split View, the keyboard).
+fn fit_sheet(app: &mut PhotocraftApp, area: egui::Rect) {
+    let sheet = sheet_rect(area);
+    if !sheet.iter().all(|v| v.is_finite()) || app.ui.compact_sheet == Some(sheet) {
+        return;
+    }
+    let moved = app.ui.compact_sheet.replace(sheet).is_some();
+    if !moved || sheet_panels(app).is_empty() {
+        return;
+    }
+    keep_wide(app);
+    for panel in sheet_panels(app).into_iter().take(1) {
+        let [x, y, width, height] = sheet;
+        // A floating window's group is the sheet's tabs.
+        if let Err(error) = dock_command(app, "window.panel.float", &json!({"panel": panel, "group": true, "x": x, "y": y, "width": width, "height": height})) {
+            app.ui.status = error;
+        }
+    }
+}
+
+/// The panels in floating windows, the Studio themes' Properties card aside: the compact
+/// layout's sheet.
+fn sheet_panels(app: &PhotocraftApp) -> Vec<String> {
+    app.ui
+        .docking
+        .as_ref()
+        .map(|workspace| {
+            workspace.layout.floating.iter().filter(|window| window.id != PROPERTIES_WINDOW).flat_map(|window| window.panels().cloned()).collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The compact layout's sheet holds `panel`.
+fn in_sheet(app: &PhotocraftApp, panel: &str) -> bool {
+    sheet_panels(app).iter().any(|p| p == panel)
+}
+
+/// Opens `panel` with its tab group's shown tabs in the compact layout's sheet, its tab
+/// selected. The panels the sheet held go back to their dock places, out of sight until the
+/// window is wide again.
+fn open_sheet(app: &mut PhotocraftApp, panel: &str) -> Result<Value, String> {
+    keep_wide(app);
+    let tabs = sheet_tabs(app, panel);
+    for other in sheet_panels(app).into_iter().filter(|p| !tabs.contains(&p.as_str())) {
+        close_sheet_panel(app, &other)?;
+    }
+    let [x, y, width, height] = app.ui.compact_sheet.unwrap_or_else(|| sheet_rect(FLOAT_AREA));
+    let result = dock_command(app, "window.panel.float", &json!({"panel": panel, "x": x, "y": y, "width": width, "height": height}))?;
+    for tab in tabs.iter().filter(|tab| **tab != panel) {
+        dock_command(app, "window.panel.move", &json!({"panel": tab, "anchor": panel, "zone": "tab"}))?;
+    }
+    dock_command(app, "window.panel.activate", &json!({"panel": panel}))?;
+    app.ui.docking_reveal = Some(panel.to_owned());
+    Ok(result)
+}
+
+/// `panel` and the other tabs its group shows in the wide layout, in the group's order.
+fn sheet_tabs(app: &PhotocraftApp, panel: &str) -> Vec<&'static str> {
+    let Some(group) = PANELS.iter().find(|p| p.0 == panel).map(|p| p.2) else { return Vec::new() };
+    let layout = match app.ui.compact_wide.as_ref().map_or(&app.ui.docking, |wide| &wide.docking) {
+        Some(workspace) => workspace.layout.clone(),
+        None => legacy(app),
+    };
+    PANELS.iter().filter(|p| p.2 == group && (p.0 == panel || layout.contains(&p.0.to_owned()))).map(|p| p.0).collect()
+}
+
+/// Takes `panel` out of the compact layout's sheet: back to its dock place, or hidden when it
+/// has none.
+fn close_sheet_panel(app: &mut PhotocraftApp, panel: &str) -> Result<Value, String> {
+    dock_command(app, "window.panel.dock", &json!({"panel": panel})).or_else(|_| dock_command(app, "window.panel.close", &json!({"panel": panel})))
+}
+
+/// Closes the compact layout's sheet, its panels back to their dock places.
+fn close_sheet(app: &mut PhotocraftApp) -> Result<Value, String> {
+    keep_wide(app);
+    for panel in sheet_panels(app) {
+        close_sheet_panel(app, &panel)?;
+    }
+    Ok(Value::Null)
+}
+
+/// Sets the wide layout aside before the compact layout first rearranges the panels.
+fn keep_wide(app: &mut PhotocraftApp) {
+    if app.ui.compact_wide.is_none() {
+        app.ui.compact_wide = Some(crate::state::WideLayout {
+            docking: app.ui.docking.clone(),
+            returns: app.ui.docking_returns.clone(),
+            collapsed: app.ui.docking_collapsed.clone(),
+        });
+    }
+}
+
+impl PhotocraftApp {
+    /// Switches the phone layout ([`crate::state::UiState::compact`]) on or off. An embedder
+    /// sets it from its window's size class. The wide layout comes back as it was before the
+    /// compact one opened its sheets.
+    pub fn set_compact(&mut self, on: bool) {
+        if self.ui.compact == on {
+            return;
+        }
+        self.ui.compact = on;
+        self.ui.compact_sheet = None;
+        if !on && let Some(wide) = self.ui.compact_wide.take() {
+            self.ui.docking = wide.docking;
+            self.ui.docking_returns = wide.returns;
+            self.ui.docking_collapsed = wide.collapsed;
+            self.ui.docking_generation = self.ui.docking_generation.wrapping_add(1);
+        }
+    }
+
+    /// The phone layout is on ([`Self::set_compact`]).
+    pub fn compact(&self) -> bool {
+        self.ui.compact
+    }
+}
+
 /// The panels of each dock column's last open group, which fills the column.
 fn fillers(layout: &Layout<String>) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
@@ -897,6 +1042,9 @@ pub(crate) mod probe {
 mod tests;
 
 #[cfg(test)]
+mod compact_tests;
+
+#[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod native_tests;
 
@@ -968,6 +1116,9 @@ fn reveal_group(app: &mut PhotocraftApp, panel: &str) {
 }
 
 pub(crate) fn rail_on(app: &PhotocraftApp, group: Group) -> bool {
+    if app.ui.compact {
+        return PANELS.iter().any(|p| p.2 == group && in_sheet(app, p.0));
+    }
     app.ui.docking.as_ref().is_some_and(|workspace| {
         let layout = &workspace.layout;
         let collapsed = collapsed_members(app, layout);
@@ -976,6 +1127,20 @@ pub(crate) fn rail_on(app: &PhotocraftApp, group: Group) -> bool {
 }
 
 pub(crate) fn rail_click(app: &mut PhotocraftApp, group: Group) {
+    if app.ui.compact {
+        let shown = PANELS.iter().find(|p| p.2 == group && in_sheet(app, p.0)).map(|p| p.0);
+        let result = match shown {
+            Some(_) => close_sheet(app),
+            None => match group.tabs(app.ui.theme.is_pro()).get(*group.tab_mut(&mut app.ui.dock_tabs)).and_then(|label| normalize(label)) {
+                Some(panel) => open_sheet(app, panel),
+                None => return,
+            },
+        };
+        if let Err(error) = result {
+            app.ui.status = error;
+        }
+        return;
+    }
     let Some(workspace) = app.ui.docking.as_ref() else { return };
     let layout = &workspace.layout;
     let floating = PANELS.iter().filter(|p| p.2 == group).any(|p| floats(layout, p.0));

@@ -743,6 +743,8 @@ fn toggle_panel(app: &mut PhotocraftApp, id: &str) -> Result<Value, String> {
 
 /// Workspace presets (Window → Workspace): which panels are visible.
 pub fn apply_workspace(app: &mut PhotocraftApp) {
+    // The chosen workspace is the wide layout from now on, in the compact layout too.
+    app.ui.compact_wide = None;
     // Saved workspaces (Window › Workspace › New Workspace…) restore their own layout.
     if crate::workspace_ui::apply_custom(app) {
         return;

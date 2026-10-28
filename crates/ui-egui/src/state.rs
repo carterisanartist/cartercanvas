@@ -194,6 +194,14 @@ pub struct DocWindow {
     pub position: Option<[f32; 2]>,
 }
 
+/// The docking state the compact layout keeps aside (`UiState::compact_wide`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WideLayout {
+    pub docking: Option<craft_ui::docking::Workspace<String>>,
+    pub returns: std::collections::BTreeMap<String, craft_ui::docking::Location<String>>,
+    pub collapsed: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiState {
     pub tool: Tool,
@@ -405,6 +413,18 @@ pub struct UiState {
     /// One-frame focus/raise request from an explicit panel reveal.
     #[serde(skip)]
     pub docking_reveal: Option<String>,
+    /// The phone layout ([`crate::PhotocraftApp::set_compact`]): the canvas takes the whole
+    /// width, panels open one at a time as a sheet over its bottom, and the menus share one
+    /// title. A window state, never saved with the workspace.
+    #[serde(skip)]
+    pub compact: bool,
+    /// The compact layout's panel sheet, `[x, y, width, height]` in points, as last laid out.
+    #[serde(skip)]
+    pub compact_sheet: Option<[f32; 4]>,
+    /// The wide layout's panels from before the compact layout first rearranged them: restored
+    /// when the window is wide again, and the arrangement saved meanwhile.
+    #[serde(skip)]
+    pub compact_wide: Option<WideLayout>,
     /// Which chip the Color panel edits, and how it shows the colour.
     #[serde(default)]
     pub color_panel: ColorPanelState,
@@ -561,6 +581,9 @@ impl Default for UiState {
             docking_generation: 0,
             docking_collapsed: Vec::new(),
             docking_reveal: None,
+            compact: false,
+            compact_sheet: None,
+            compact_wide: None,
             color_panel: Default::default(),
             brush_section: 0,
             brush_tab: 0,

@@ -116,7 +116,7 @@ pub(super) fn render_level_rows(ui: &mut egui::Ui, items: &[&MenuItem], depth: u
 /// hidden above its view, over the menu bar, and the hidden one under the title opened on the
 /// press; the release on the title then counted as a click outside that submenu and closed the
 /// whole menu (#5896, #6225). An open submenu (e.g. opened from the keyboard) is drawn as usual.
-fn submenu_row<R>(ui: &mut egui::Ui, title: egui::WidgetText, content: impl FnOnce(&mut egui::Ui) -> R) -> (egui::Response, Option<R>) {
+pub(super) fn submenu_row<R>(ui: &mut egui::Ui, title: egui::WidgetText, content: impl FnOnce(&mut egui::Ui) -> R) -> (egui::Response, Option<R>) {
     use egui::containers::menu::{MenuState, SubMenu, SubMenuButton};
     let sub = SubMenu::id_from_widget_id(ui.next_auto_id());
     let open = MenuState::from_ui(ui, |state, _| state.open_item == Some(sub));

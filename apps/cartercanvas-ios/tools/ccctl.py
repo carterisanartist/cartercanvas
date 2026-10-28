@@ -78,7 +78,8 @@ def main(argv):
     params = json.loads(argv[2]) if len(argv) > 2 else {}
     r = c.call(argv[1], params)
     text = json.dumps(r, indent=2)
-    print(text if len(text) < 20000 else text[:20000] + "\n…")
+    # A terminal gets the start of a long reply; a pipe or file gets all of it, as valid JSON.
+    print(text if len(text) < 20000 or not sys.stdout.isatty() else text[:20000] + "\n…")
     return 0 if r.get("ok") else 1
 
 

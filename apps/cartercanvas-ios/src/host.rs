@@ -17,6 +17,10 @@ use crate::callbacks::{Callbacks, DialogKind};
 use crate::input::InputState;
 use crate::services::{self, Dirs, OsInbox, PendingDialogs};
 
+/// Narrower than this (points: an iPhone in portrait, a narrow iPad Split View or Slide Over)
+/// the app uses its compact layout, with no dock beside the canvas.
+const COMPACT_WIDTH: f32 = 600.0;
+
 /// The view's size and scale, from the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
@@ -109,6 +113,7 @@ impl Host {
         let services = services::ios(&callbacks, &dirs, &dialogs, &inbox);
         PhotocraftApp::install_type_reset_hooks(&ctx);
         PhotocraftApp::setup_context(&ctx, ThemeKind::Pro);
+        photocraft_ui_egui::widgets::set_touch_rows(true);
         let mut app = PhotocraftApp::new(Session::new(), services);
         app.background_jobs = true;
         app.set_theme(&ctx, ThemeKind::Pro);
@@ -242,8 +247,12 @@ impl Host {
         let ctx = self.ctx.clone();
         let (app, frame) = (&mut self.app, &mut self.frame);
         let output = ctx.run_ui(raw, |ui| {
+            // The root Ui spans the whole screen; the app's panels stay clear of the Dynamic
+            // Island, the rounded corners and the home indicator.
+            let content = ui.ctx().content_rect();
+            app.set_compact(content.width() < COMPACT_WIDTH);
             app.logic(ui.ctx(), frame);
-            app.ui(ui, frame);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| app.ui(ui, frame));
         });
         self.platform_output(&output.platform_output);
         let mut screenshots = std::mem::take(&mut self.screenshots);

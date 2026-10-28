@@ -73,6 +73,7 @@ pub fn inspect(app: &PhotocraftApp, ctx: &egui::Context) -> Value {
         "docking": app.ui.docking,
         "dockingReturns": app.ui.docking_returns,
         "dockingCollapsed": app.ui.docking_collapsed,
+        "compact": app.ui.compact,
         "view": app.ui.view,
         "views": app.ui.views,
         "dialogs": dialogs,

@@ -1,6 +1,6 @@
 use super::invoke::invoke;
 use super::items::{ItemCache, MenuItem, menu_items};
-use super::render::{alt_click, render_level, render_level_rows};
+use super::render::{alt_click, render_level, render_level_rows, submenu_enabled, submenu_row};
 use super::search::help_search;
 use super::{PhotocraftApp, TOP_MENUS, Value, json};
 
@@ -19,6 +19,7 @@ pub fn menu_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> f32 {
     let lang = crate::i18n::current();
     let mut clicked: Option<String> = None;
     let t = crate::theme::Tokens::get(ui.ctx());
+    let compact = app.ui.compact;
     let mut nav = crate::menu_nav::Nav::load(ui.ctx());
     // The keyboard on the bar (#4988): Alt / F10 focus, Alt+letter, mnemonics.
     let mut keys = crate::menu_keys::Keys::load(ui.ctx());
@@ -41,6 +42,51 @@ pub fn menu_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) -> f32 {
             let ui = mirrored.as_mut().unwrap_or(ui);
             ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
             nav.bar_bottom = Some(ui.max_rect().bottom());
+            if compact {
+                // The phone layout: one title holds the menus, each a submenu of it.
+                let size = egui::vec2(34.0, ui.available_height().clamp(24.0, 32.0));
+                let (rect, title) = ui.allocate_exact_size(size, egui::Sense::click());
+                let lit = title.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&title));
+                if lit {
+                    ui.painter().rect_filled(rect.shrink(2.0), 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                }
+                let ink = egui::Stroke::new(1.6, if lit { t.text } else { t.text_dim });
+                for dy in [-5.0, 0.0, 5.0] {
+                    let y = rect.center().y + dy;
+                    ui.painter().line_segment([egui::pos2(rect.center().x - 8.0, y), egui::pos2(rect.center().x + 8.0, y)], ink);
+                }
+                let title = title.on_hover_text(tl!("Menus"));
+                let bar = egui::containers::menu::MenuConfig::find(ui);
+                let config = egui::containers::menu::MenuConfig::new().close_behavior(bar.close_behavior).style(bar.style.clone());
+                let open = title_press(ui.ctx(), &title);
+                let opening = title.clicked() && ui.ctx().data(|d| d.get_temp::<bool>(press_gesture_id())).unwrap_or(false);
+                egui::Popup::menu(&title)
+                    .align(crate::direction::below())
+                    .open_memory(open)
+                    .close_behavior(if opening { egui::PopupCloseBehavior::IgnoreClicks } else { config.close_behavior })
+                    .style(config.style.clone())
+                    .info(egui::UiStackInfo::new(egui::UiKind::Menu).with_tag_value(egui::containers::menu::MenuConfig::MENU_CONFIG_TAG, config))
+                    .show(|ui| {
+                        let items = &built
+                            .get_or_init(|| {
+                                let state = crate::native_menu::state_hash(app_ref, None);
+                                let input = crate::native_menu::had_input(ui.ctx());
+                                let items = kept.take().and_then(|c| c.reuse(state, input)).unwrap_or_else(|| menu_items(app_ref));
+                                ItemCache { state, items }
+                            })
+                            .items;
+                        ui.set_min_width(160.0);
+                        crate::widgets::style_spectrum_popup_menu(ui);
+                        for (k, top) in TOP_MENUS.iter().enumerate() {
+                            let mine: Vec<&MenuItem> = items.iter().filter(|i| i.path.first().map(String::as_str) == Some(*top)).collect();
+                            ui.add_enabled_ui(submenu_enabled(&mine), |ui| {
+                                submenu_row(ui, top_labels[k].as_str().into(), |ui| render_level(ui, &mine, 1, &mut clicked, &mut nav));
+                            });
+                        }
+                    });
+                edge = if rtl { title.rect.left() } else { title.rect.right() };
+                return;
+            }
             let mut buttons = Vec::with_capacity(TOP_MENUS.len());
             for (k, top) in TOP_MENUS.iter().enumerate() {
                 // egui's menu_button toggles on release; these titles open on the press (one

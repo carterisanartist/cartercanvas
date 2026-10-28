@@ -8,18 +8,38 @@ pub fn style_spectrum_popup_menu(ui: &mut Ui) {
     // The 6 pt gap between rows was outside both buttons, so a drag across a menu
     // dropped the highlight (#4602). Padding stays inside the row, which is the hit target.
     ui.spacing_mut().item_spacing.y = 0.0;
-    if !t.pro {
-        return;
+    if t.pro {
+        ui.spacing_mut().button_padding = vec2(10.0, 4.0);
+        let v = &mut ui.style_mut().visuals;
+        v.widgets.hovered.weak_bg_fill = t.accent;
+        v.widgets.hovered.bg_fill = t.accent;
+        v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        v.widgets.hovered.bg_stroke = Stroke::NONE;
+        v.widgets.inactive.corner_radius = CornerRadius::ZERO;
+        v.widgets.hovered.corner_radius = CornerRadius::ZERO;
+        v.widgets.active.corner_radius = CornerRadius::ZERO;
     }
-    ui.spacing_mut().button_padding = vec2(10.0, 4.0);
-    let v = &mut ui.style_mut().visuals;
-    v.widgets.hovered.weak_bg_fill = t.accent;
-    v.widgets.hovered.bg_fill = t.accent;
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    v.widgets.hovered.bg_stroke = Stroke::NONE;
-    v.widgets.inactive.corner_radius = CornerRadius::ZERO;
-    v.widgets.hovered.corner_radius = CornerRadius::ZERO;
-    v.widgets.active.corner_radius = CornerRadius::ZERO;
+    if touch_rows() {
+        let padding = &mut ui.spacing_mut().button_padding;
+        padding.y = padding.y.max(TOUCH_ROW_PADDING);
+    }
+}
+
+/// A menu row's vertical padding on a touch screen: a 36 pt row, Apple's smallest
+/// comfortable finger target in a dense list.
+const TOUCH_ROW_PADDING: f32 = 10.0;
+
+static TOUCH_ROWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Menus and popups get finger-sized rows (`style_spectrum_popup_menu`); for a touch-first
+/// embedder, such as the iPad and iPhone app.
+pub fn set_touch_rows(on: bool) {
+    TOUCH_ROWS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Menus have finger-sized rows ([`set_touch_rows`]).
+pub fn touch_rows() -> bool {
+    TOUCH_ROWS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// An accent insertion line on one edge of `r` while a drag hovers it (vertical: on its left or,

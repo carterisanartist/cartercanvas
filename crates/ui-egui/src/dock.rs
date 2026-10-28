@@ -356,6 +356,10 @@ pub(crate) fn keep_newer(app: &PhotocraftApp, layout: &mut Value) {
 /// Remember Workspace Changes), and once panel windows the OS moves or resizes keep still. Cheap:
 /// a small JSON compare per frame.
 pub fn persist(app: &mut PhotocraftApp, ctx: &egui::Context) {
+    // The compact layout's sheet is a window state: the wide arrangement stays saved.
+    if app.ui.compact_wide.is_some() {
+        return;
+    }
     // Once the layout changes, the newer workspace is replaced.
     if app.ui.docking.is_some() {
         app.ui.docking_kept = None;
