@@ -41,9 +41,9 @@ final class HostServices: NSObject {
             guard let text else { return }
             UIPasteboard.general.string = String(cString: text)
         }
-        c.set_keyboard_visible = { ud, visible in
+        c.set_keyboard = { ud, keyboard in
             let services = HostServices.of(ud)
-            DispatchQueue.main.async { services?.controller?.setKeyboardVisible(visible) }
+            DispatchQueue.main.async { services?.controller?.setKeyboard(keyboard) }
         }
         c.haptic = { ud, kind in
             HostServices.of(ud)?.haptic(kind)

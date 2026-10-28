@@ -13,7 +13,7 @@ use photocraft_engine::Session;
 use photocraft_ui_egui::theme::ThemeKind;
 use photocraft_ui_egui::{FileDialogAnswer, PhotocraftApp};
 
-use crate::callbacks::{Callbacks, DialogKind};
+use crate::callbacks::{Callbacks, DialogKind, Keyboard};
 use crate::input::InputState;
 use crate::services::{self, Dirs, OsInbox, PendingDialogs};
 
@@ -70,7 +70,7 @@ pub struct Host {
     callbacks: Callbacks,
     dialogs: PendingDialogs,
     inbox: OsInbox,
-    keyboard_visible: bool,
+    keyboard: Keyboard,
     focused: bool,
     surface_lost: bool,
     /// Screenshot requests waiting for a frame that could be drawn.
@@ -146,7 +146,7 @@ impl Host {
             callbacks,
             dialogs,
             inbox,
-            keyboard_visible: false,
+            keyboard: Keyboard::Hidden,
             focused: true,
             surface_lost: false,
             screenshots: Vec::new(),
@@ -238,7 +238,7 @@ impl Host {
         let now = Instant::now();
         let due = self.due(now);
         if !(self.needs_frame || due || self.input.waiting() || self.surface_lost) {
-            return FrameResult { drew: false, wants_keyboard: self.keyboard_visible };
+            return FrameResult { drew: false, wants_keyboard: self.keyboard != Keyboard::Hidden };
         }
         self.needs_frame = false;
         if self.surface_lost {
@@ -288,7 +288,7 @@ impl Host {
         let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let mut textures = output.textures_delta;
         self.paint(output.pixels_per_point, &primitives, &mut textures, screenshots);
-        FrameResult { drew: true, wants_keyboard: self.keyboard_visible }
+        FrameResult { drew: true, wants_keyboard: self.keyboard != Keyboard::Hidden }
     }
 
     fn raw_input(&mut self, now: f64, time: f64) -> egui::RawInput {
@@ -339,10 +339,10 @@ impl Host {
                 egui::OutputCommand::TextSelectionSettled(_) => {}
             }
         }
-        let wants = out.ime.is_some();
-        if wants != self.keyboard_visible {
-            self.keyboard_visible = wants;
-            self.callbacks.set_keyboard_visible(wants);
+        let keyboard = keyboard_for(out.ime.is_some(), photocraft_ui_egui::field_wheel::numeric_focus(&self.ctx));
+        if keyboard != self.keyboard {
+            self.keyboard = keyboard;
+            self.callbacks.set_keyboard(keyboard);
         }
     }
 
@@ -450,6 +450,15 @@ const TABLET_ZOOM: f32 = 1.2;
 const PHONE_ZOOM: f32 = 1.1;
 
 /// egui's zoom factor, or 1 where it isn't a usable number.
+/// The on-screen keyboard for a frame where a text field `wants` it, `numeric` for a value field.
+fn keyboard_for(wants: bool, numeric: bool) -> Keyboard {
+    match (wants, numeric) {
+        (false, _) => Keyboard::Hidden,
+        (true, false) => Keyboard::Text,
+        (true, true) => Keyboard::Numbers,
+    }
+}
+
 fn ui_zoom(zoom: f32) -> f32 {
     if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 }
 }
@@ -546,6 +555,15 @@ impl Readback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_fields_open_the_numbers_keyboard() {
+        assert_eq!(keyboard_for(false, false), Keyboard::Hidden);
+        assert_eq!(keyboard_for(false, true), Keyboard::Hidden, "a stale value-field focus shows nothing");
+        assert_eq!(keyboard_for(true, false), Keyboard::Text);
+        assert_eq!(keyboard_for(true, true), Keyboard::Numbers);
+        assert_eq!([Keyboard::Hidden as u32, Keyboard::Text as u32, Keyboard::Numbers as u32], [0, 1, 2], "cartercanvas.h's CC_KEYBOARD_*");
+    }
 
     #[test]
     fn touch_zoom_follows_the_views_short_side() {

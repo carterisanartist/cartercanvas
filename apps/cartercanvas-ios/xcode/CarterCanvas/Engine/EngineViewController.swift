@@ -170,12 +170,20 @@ final class EngineViewController: UIViewController {
 
     // MARK: Keyboard
 
-    func setKeyboardVisible(_ visible: Bool) {
-        if visible {
-            if !keyInput.isFirstResponder { keyInput.becomeFirstResponder() }
-        } else if keyInput.isFirstResponder {
-            becomeFirstResponder()
+    /// Shows the keyboard a focused field wants (`CC_KEYBOARD_*`), or hides it. A value field
+    /// opens on numbers and punctuation: digits, minus, the decimal point and `%`, with letters
+    /// one tap away for units (`2in`).
+    func setKeyboard(_ keyboard: UInt32) {
+        guard keyboard != UInt32(CC_KEYBOARD_HIDDEN) else {
+            if keyInput.isFirstResponder { becomeFirstResponder() }
+            return
         }
+        let type: UIKeyboardType = keyboard == UInt32(CC_KEYBOARD_NUMBERS) ? .numbersAndPunctuation : .default
+        if keyInput.keyboardType != type {
+            keyInput.keyboardType = type
+            if keyInput.isFirstResponder { keyInput.reloadInputViews() }
+        }
+        if !keyInput.isFirstResponder { keyInput.becomeFirstResponder() }
     }
 
     @objc private func keyboardFrameChanged(_ note: Notification) {

@@ -43,6 +43,13 @@ enum {
     CC_TOUCH_PENCIL = 1,
 };
 
+/// On-screen keyboards (`set_keyboard`).
+enum {
+    CC_KEYBOARD_HIDDEN = 0,
+    CC_KEYBOARD_TEXT = 1,
+    CC_KEYBOARD_NUMBERS = 2,   // a value field: numbers, units and sums
+};
+
 /// Haptic kinds (`haptic`).
 enum {
     CC_HAPTIC_TICK = 0,
@@ -77,7 +84,8 @@ typedef struct CCHostCallbacks {
     /// Read the pasteboard image: call `cc_image_sink_put(sink, …)` before returning if there is one.
     void (*clipboard_get_image)(void *user_data, void *sink);
     void (*clipboard_set_text)(void *user_data, const char *text);
-    void (*set_keyboard_visible)(void *user_data, bool visible);
+    /// Show the keyboard a focused field wants (CC_KEYBOARD_*), or hide it.
+    void (*set_keyboard)(void *user_data, uint32_t keyboard);
     void (*haptic)(void *user_data, uint32_t kind);
     void (*share_file)(void *user_data, const char *path);
     /// A text field wants the pasteboard text: answer with `cc_paste`.

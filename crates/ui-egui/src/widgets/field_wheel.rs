@@ -99,6 +99,12 @@ pub fn set_focused(ctx: &Context, id: Id, field: Id) {
     ctx.data_mut(|d| d.insert_temp(focused_id(), (id, field)));
 }
 
+/// The keyboard focus is in a value field (a number, perhaps with a unit or a sum), so an
+/// on-screen keyboard can open on its numbers.
+pub fn numeric_focus(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<(Id, Id)>(focused_id())).is_some_and(|(id, _)| ctx.memory(|m| m.has_focus(id)))
+}
+
 /// Wheel notches for the value field `field` in `rect` this frame (up positive, Shift ×10):
 /// all of the wheel while it is `focused`, else a gesture that started with the pointer over it.
 pub fn notches(ui: &Ui, field: Id, focused: bool, rect: Rect) -> f32 {
@@ -196,6 +202,20 @@ mod tests {
             modifiers,
         });
         h.run_steps(4);
+    }
+
+    /// A focused value field asks for the numbers keyboard; nothing focused, or a field that lost
+    /// its focus, does not.
+    #[test]
+    fn numeric_focus_follows_a_value_fields_keyboard_focus() {
+        let mut h = harness(100.0);
+        assert!(!super::numeric_focus(&h.ctx));
+        h.get_by_role(Role::SpinButton).click();
+        h.run_steps(2);
+        assert!(super::numeric_focus(&h.ctx), "editing the number");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(!super::numeric_focus(&h.ctx), "the field gave up its focus");
     }
 
     #[test]

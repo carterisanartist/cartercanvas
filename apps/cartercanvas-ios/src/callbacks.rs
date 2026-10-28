@@ -19,6 +19,18 @@ pub enum DialogKind {
     Save = 3,
 }
 
+/// The on-screen keyboard a focused field wants.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyboard {
+    /// No text field has focus.
+    Hidden = 0,
+    /// Letters, for names and text.
+    Text = 1,
+    /// Numbers and punctuation, for a value field (a number, a unit, a sum).
+    Numbers = 2,
+}
+
 /// The function table the host passes to `cc_create`. A null entry means the host has no such
 /// service; the matching feature then reports itself unavailable instead of failing silently.
 #[repr(C)]
@@ -39,8 +51,8 @@ pub struct CcHostCallbacks {
     pub clipboard_get_image: Option<extern "C" fn(*mut c_void, *mut c_void)>,
     /// Put text on the pasteboard.
     pub clipboard_set_text: Option<extern "C" fn(*mut c_void, *const c_char)>,
-    /// Show or hide the on-screen keyboard (a text field has focus).
-    pub set_keyboard_visible: Option<extern "C" fn(*mut c_void, bool)>,
+    /// Show or hide the on-screen keyboard: a [`Keyboard`] as its `u32` (a text field has focus).
+    pub set_keyboard: Option<extern "C" fn(*mut c_void, u32)>,
     /// Play a haptic: 0 = light tick, 1 = success, 2 = warning.
     pub haptic: Option<extern "C" fn(*mut c_void, u32)>,
     /// Offer a file through the share sheet (Export › Share).
@@ -101,9 +113,9 @@ impl Callbacks {
         }
     }
 
-    pub fn set_keyboard_visible(&self, visible: bool) {
-        if let Some(f) = self.0.set_keyboard_visible {
-            f(self.0.user_data, visible);
+    pub fn set_keyboard(&self, keyboard: Keyboard) {
+        if let Some(f) = self.0.set_keyboard {
+            f(self.0.user_data, keyboard as u32);
         }
     }
 
