@@ -112,11 +112,12 @@ impl Host {
         let inbox = OsInbox::default();
         let services = services::ios(&callbacks, &dirs, &dialogs, &inbox);
         PhotocraftApp::install_type_reset_hooks(&ctx);
-        PhotocraftApp::setup_context(&ctx, ThemeKind::Pro);
+        crate::brand::install();
+        PhotocraftApp::setup_context(&ctx, ThemeKind::Carterware);
         photocraft_ui_egui::widgets::set_touch_rows(true);
         let mut app = PhotocraftApp::new(Session::new(), services);
         app.background_jobs = true;
-        app.set_theme(&ctx, ThemeKind::Pro);
+        app.set_theme(&ctx, ThemeKind::Carterware);
         app.perf.gpu_info.set_adapter(&rs.adapter.get_info());
         app.perf.gpu_info.preference = "metal".into();
         app.perf.gpu_info.selected = "metal".into();

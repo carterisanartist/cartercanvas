@@ -579,9 +579,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         let resizable = resizable_dialog(&fields);
         // Curves reopens at the size it was left at (#8984).
         let remembered = if is_curves(&fields) { ctx.data_mut(|m| m.get_persisted::<egui::Vec2>(size_id(place))) } else { None };
+        // In the compact (phone) layout no dialog asks for more width than the window has, less
+        // the dialog frame's margins and a gap each side; its body wraps within that.
+        let phone = app.ui.compact.then(|| (ctx.content_rect().width() - 2.0 * f32::from(ctx.global_style().spacing.window_margin.left) - 16.0).max(200.0));
+        let fit = |w: f32| phone.map_or(w, |limit| w.min(limit));
         let resize = resizable.map(|size| {
             let min = resizable_min(&fields);
-            (remembered.unwrap_or(size), min, resizable_max(ctx, &fields, min))
+            let min = egui::vec2(fit(min.x), min.y);
+            let max = resizable_max(ctx, &fields, min);
+            (remembered.unwrap_or(size), min, egui::vec2(fit(max.x), max.y))
         });
         let mut given = None;
         let modal = show_modal(modal, ctx, id, resize, interactive, |ui| {
@@ -594,38 +600,38 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             // The curve editor's graph is as wide as the dialog lets it be (#5113, #8984).
             let curves = is_curves(&fields);
             if !compact {
-                ui.set_min_width(if curves { 300.0 } else { 380.0 });
+                ui.set_min_width(fit(if curves { 300.0 } else { 380.0 }));
             }
             // A resizable dialog's contents fill its resizable area (#7420), the others the window.
-            let room = if resizable.is_some() { available.x } else { (ctx.content_rect().width() - 48.0).max(380.0) };
-            let wide = crate::prefs_ui::width(&d.fields, room);
+            let room = if resizable.is_some() { available.x } else { fit((ctx.content_rect().width() - 48.0).max(380.0)) };
+            let wide = crate::prefs_ui::width(&d.fields, room).map(fit);
             if let Some(w) = wide {
                 ui.set_min_width(w.min(460.0));
             }
             if d.kind == DialogKind::NewDocument {
-                ui.set_min_width(800.0);
+                ui.set_min_width(fit(800.0));
             }
             // The About window: room for the contributor table, the same width on every tab.
             let about_tabs = d.kind == DialogKind::About && d.fields.get("systemInfo").and_then(Value::as_bool) != Some(true);
             if about_tabs {
-                ui.set_min_width(700.0);
+                ui.set_min_width(fit(700.0));
             }
-            ui.set_max_width(wide.unwrap_or_else(|| default_max_width(&d, compact, curves, about_tabs, available.x)));
+            ui.set_max_width(fit(wide.unwrap_or_else(|| default_max_width(&d, compact, curves, about_tabs, available.x))));
             if web {
                 ui.set_max_width(available.x);
                 ui.set_min_size(available);
             } else if let Some(w) = crate::file_ui::dialog_width(&d.fields) {
-                ui.set_min_width(w);
-                ui.set_max_width(w);
+                ui.set_min_width(fit(w));
+                ui.set_max_width(fit(w));
             }
             // Duplicate Layer… is a fixed small grid (labels + 260 pt fields ≈ 352 pt):
             // the generic 380 pt minimum left a dead strip on its right.
             if crate::duplicate_layer_ui::owns(&d.fields) {
-                ui.set_min_width(360.0);
-                ui.set_max_width(360.0);
+                ui.set_min_width(fit(360.0));
+                ui.set_max_width(fit(360.0));
             }
             if color_picker {
-                ui.set_width(crate::color_picker_ui::CONTENT_WIDTH);
+                ui.set_width(fit(crate::color_picker_ui::CONTENT_WIDTH));
             }
             let label = egui::Label::new(egui::RichText::new(&title).font(crate::theme::semibold(15.0))).selectable(false);
             let t = if crate::color_picker_ui::owns(&fields) { ui.add_sized(egui::vec2(ui.available_width(), 22.0), label).rect } else { ui.add(label).rect };
@@ -757,6 +763,10 @@ fn about_tab_body(app: &mut PhotocraftApp, ui: &mut egui::Ui, tab: &str) {
         _ => {
             ui.label(tl!("PhotoCraft — an open-source, native image editor written in Rust."));
             ui.label(crate::i18n::fmt(tl!("Version {version}"), &[("version", &photocraft_engine::build_info::long_version())]));
+            if crate::i18n::product_name() != crate::i18n::UPSTREAM_NAME {
+                // The upstream credit keeps its name: it is not product copy.
+                ui.label(format!("{} {} (MIT OR Apache-2.0) · github.com/storytold/photocraft", tl!("Built on"), crate::i18n::UPSTREAM_NAME));
+            }
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
                 crate::links::discord_button(app, ui, 220.0);
@@ -1181,6 +1191,63 @@ mod preference_resize_tests {
         // Inside the frame (not past its edge) and near it.
         let near = |gap: f32| (0.0..24.0).contains(&gap);
         assert!(near(f.bottom() - row.bottom()) && near(f.right() - row.right()), "{when}: frame {f:?}, buttons {row:?}");
+    }
+
+    #[test]
+    fn dialogs_fit_a_phone_width_window_in_the_compact_layout() {
+        let size = egui::vec2(440.0, 956.0);
+        let open: [(&str, fn(&mut PhotocraftApp)); 3] = [
+            ("About", |app| {
+                app.ui.open_dialog(DialogKind::About, Default::default());
+            }),
+            ("New Document", |app| {
+                app.ui.open_dialog(DialogKind::NewDocument, Default::default());
+            }),
+            ("Preferences", |app| {
+                crate::prefs_ui::open_preferences(app, "interface");
+            }),
+        ];
+        for (name, open) in open {
+            let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+            app.set_compact(true);
+            open(&mut app);
+            let mut h = egui_kittest::Harness::builder().with_size(size).build_ui_state(
+                |ui, app| {
+                    if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("semibold".into()))) {
+                        show(app, ui.ctx());
+                    }
+                },
+                app,
+            );
+            PhotocraftApp::setup_context(&h.ctx, Default::default());
+            h.run_steps(6);
+            let f = frame(&h);
+            assert!(f.left() >= 0.0 && f.right() <= size.x, "{name}: {f:?} in a {size:?} window");
+        }
+    }
+
+    #[test]
+    fn wrapped_theme_swatches_stay_clear_of_the_next_preferences_row() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.set_compact(true);
+        crate::prefs_ui::open_preferences(&mut app, "interface");
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(440.0, 956.0)).build_ui_state(
+            |ui, app| {
+                if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("semibold".into()))) {
+                    show(app, ui.ctx());
+                }
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, Default::default());
+        h.run_steps(6);
+        let first = h.get_by_label("Carterware").rect();
+        let last = h.get_by_label("Soft dark").rect();
+        // The row's label and its menu.
+        let next = h.query_all_by_label("Canvas color").map(|n| n.rect()).reduce(|a, b| a.union(b)).unwrap();
+        assert!(last.top() > first.bottom(), "the dark themes wrap at this width: {first:?} {last:?}");
+        assert!(last.bottom() <= next.top(), "their last line ends above the next row: {last:?} vs {next:?}");
     }
 
     #[test]

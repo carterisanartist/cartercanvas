@@ -423,6 +423,39 @@ pub fn has(lang: Lang, s: &str) -> bool {
     lang.catalog().plain(s).is_some()
 }
 
+/// The upstream product name the English strings and catalogs use.
+pub const UPSTREAM_NAME: &str = "PhotoCraft";
+
+static PRODUCT_NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Show `name` wherever the interface names the product (an embedding app's own brand). Call
+/// once, before the first frame; returns false (keeping the first) when already called.
+pub fn set_product_name(name: &'static str) -> bool {
+    PRODUCT_NAME.set(name).is_ok()
+}
+
+/// The product name the interface shows: [`UPSTREAM_NAME`] unless [`set_product_name`] chose one.
+pub fn product_name() -> &'static str {
+    PRODUCT_NAME.get().copied().unwrap_or(UPSTREAM_NAME)
+}
+
+/// `s` with the product name in place of [`UPSTREAM_NAME`]. Each distinct rebranded string is
+/// interned for the process, so callers keep a plain `&str`; the set of UI strings is finite.
+fn rebrand(s: &str) -> &str {
+    let name = product_name();
+    if name == UPSTREAM_NAME || !s.contains(UPSTREAM_NAME) {
+        return s;
+    }
+    static INTERNED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, &'static str>>> = std::sync::LazyLock::new(Default::default);
+    let mut interned = INTERNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(found) = interned.get(s) {
+        return found;
+    }
+    let branded: &'static str = Box::leak(s.replace(UPSTREAM_NAME, name).into_boxed_str());
+    interned.insert(s.to_owned(), branded);
+    branded
+}
+
 /// Translate an English UI string into the current language ([`tr`] with [`current`]).
 pub fn t(s: &str) -> &str {
     tr(current(), s)
@@ -430,17 +463,17 @@ pub fn t(s: &str) -> &str {
 
 /// Translate an English UI string; unknown strings come back unchanged.
 pub fn tr(lang: Lang, s: &str) -> &str {
-    lang.catalog().plain(s).unwrap_or(s)
+    rebrand(lang.catalog().plain(s).unwrap_or(s))
 }
 
 /// Like [`tr`], for an English string that needs a disambiguating `context`.
 pub fn tr_ctx<'a>(lang: Lang, context: &str, s: &'a str) -> &'a str {
-    lang.catalog().contextual(context, s).unwrap_or_else(|| tr(lang, s))
+    lang.catalog().contextual(context, s).map(rebrand).unwrap_or_else(|| tr(lang, s))
 }
 
 /// A string keyed by its command id, falling back to the translation of the English `label`.
 pub fn tr_id<'a>(lang: Lang, id: &str, label: &'a str) -> &'a str {
-    lang.catalog().id(id).unwrap_or_else(|| tr(lang, label))
+    lang.catalog().id(id).map(rebrand).unwrap_or_else(|| tr(lang, label))
 }
 
 /// Fill `{name}` placeholders. Unknown placeholders are left as written.
@@ -456,7 +489,7 @@ pub fn fmt(template: &str, args: &[(&str, &str)]) -> String {
 pub fn trn(lang: Lang, n: u64, one: &str, other: &str) -> String {
     let idx = (lang.0.plural)(n);
     let text = lang.catalog().plural(one, other, idx).unwrap_or(if n == 1 { one } else { other });
-    fmt(text, &[("n", &n.to_string())])
+    fmt(rebrand(text), &[("n", &n.to_string())])
 }
 
 #[cfg(test)]

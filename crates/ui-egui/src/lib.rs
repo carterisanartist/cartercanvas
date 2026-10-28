@@ -188,7 +188,7 @@ pub use panels::actions;
 pub use panels::adjust_ui;
 pub use panels::apply_color;
 pub(crate) use panels::blend_preview;
-use panels::brand;
+pub use panels::brand;
 pub use panels::brush_panel;
 pub use panels::brush_preview;
 pub use panels::brush_sections;

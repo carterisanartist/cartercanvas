@@ -13,6 +13,9 @@
 //!   (blue-grey surfaces, Breeze blue accent, 5 px corners), so the app sits with the rest of a
 //!   Plasma desktop.
 //!
+//! - **Carterware**: the carterware brand on the Pro layout: crimson-black surfaces, warm white
+//!   text and the #E4002B crimson accent.
+//!
 //! - **Pro (Light Gray)** and **Pro (Light)**: Photoshop's third and fourth interface brightness
 //!   levels (#B8B8B8 and #F0F0F0 panels) with the Pro layout (#2661).
 //!
@@ -52,10 +55,12 @@ pub enum ThemeKind {
     SoftDark,
     /// A low-contrast light theme: pale violet-grey surfaces, softened dark text and a periwinkle accent.
     SoftLight,
+    /// The carterware brand on the Pro layout: crimson-black panels and the #E4002B accent.
+    Carterware,
 }
 
 impl ThemeKind {
-    pub const ALL: [ThemeKind; 14] = [
+    pub const ALL: [ThemeKind; 15] = [
         ThemeKind::Pro,
         ThemeKind::ProMedium,
         ThemeKind::ProLightGray,
@@ -70,6 +75,7 @@ impl ThemeKind {
         ThemeKind::BreezeDark,
         ThemeKind::SoftDark,
         ThemeKind::SoftLight,
+        ThemeKind::Carterware,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -87,6 +93,7 @@ impl ThemeKind {
             ThemeKind::BreezeDark => "Breeze Dark",
             ThemeKind::SoftDark => "Soft Dark",
             ThemeKind::SoftLight => "Soft Light",
+            ThemeKind::Carterware => "Carterware",
         }
     }
     /// The canonical name: `ui.set {theme}` accepts it and the Window › Theme commands are
@@ -107,11 +114,13 @@ impl ThemeKind {
             ThemeKind::BreezeDark => "breezeDark",
             ThemeKind::SoftDark => "softDark",
             ThemeKind::SoftLight => "softLight",
+            ThemeKind::Carterware => "carterware",
         }
     }
-    /// Photoshop-grammar layout (tab strips, flat panels): the four Pro brightness levels.
+    /// Photoshop-grammar layout (tab strips, flat panels): the four Pro brightness levels and
+    /// Carterware, which brands that layout.
     pub fn is_pro(self) -> bool {
-        matches!(self, ThemeKind::Pro | ThemeKind::ProMedium | ThemeKind::ProLightGray | ThemeKind::ProLight)
+        matches!(self, ThemeKind::Pro | ThemeKind::ProMedium | ThemeKind::ProLightGray | ThemeKind::ProLight | ThemeKind::Carterware)
     }
     /// Whether this theme belongs to the dark appearance family.
     pub fn is_dark(self) -> bool {
@@ -124,6 +133,7 @@ impl ThemeKind {
                 | ThemeKind::AdwaitaDark
                 | ThemeKind::BreezeDark
                 | ThemeKind::SoftDark
+                | ThemeKind::Carterware
         )
     }
     /// Whether this theme belongs to the light appearance family.
@@ -150,6 +160,7 @@ impl ThemeKind {
             "breezedark" | "kdedark" | "plasmadark" => Some(ThemeKind::BreezeDark),
             "softdark" => Some(ThemeKind::SoftDark),
             "softlight" => Some(ThemeKind::SoftLight),
+            "carterware" | "crimson" | "brand" => Some(ThemeKind::Carterware),
             _ => None,
         }
     }
@@ -291,6 +302,48 @@ impl Tokens {
                 tab_strip: Color32::from_rgb(226, 226, 226),
                 row_selected: Color32::from_rgb(204, 204, 204),
                 ..Tokens::for_kind(ThemeKind::Pro)
+            },
+            // The carterware brand (BRAND.md): #090406 canvas, #1C0A0E panels, #FFF5F6 text,
+            // #C9A5AB muted text and the #E4002B accent, with the Pro layout.
+            ThemeKind::Carterware => Tokens {
+                kind,
+                chrome: Color32::from_rgb(28, 10, 14),
+                canvas: Color32::from_rgb(9, 4, 6),
+                canvas_dot: Color32::from_rgb(9, 4, 6),
+                dock: Color32::from_rgb(18, 6, 10),
+                card: Color32::from_rgb(28, 10, 14),
+                card_border: Color32::from_rgb(18, 6, 10),
+                field: Color32::from_rgb(18, 6, 10),
+                field_border: Color32::from_rgb(78, 38, 46),
+                hover: Color32::from_rgb(52, 22, 28),
+                pressed: Color32::from_rgb(70, 28, 38),
+                text: Color32::from_rgb(255, 245, 246),
+                text_dim: Color32::from_rgb(201, 165, 171),
+                text_faint: Color32::from_rgb(146, 112, 118),
+                icon: Color32::from_rgb(240, 222, 225),
+                accent: Color32::from_rgb(228, 0, 43),
+                accent_soft: Color32::from_rgb(92, 26, 38),
+                accent_border: Color32::from_rgb(228, 0, 43),
+                accent_text: Color32::from_rgb(255, 122, 144),
+                separator: Color32::from_rgb(18, 6, 10),
+                shadow: Color32::from_black_alpha(170),
+                primary_bg: Color32::from_rgb(228, 0, 43),
+                primary_text: Color32::WHITE,
+                danger: Color32::from_rgb(255, 107, 132),
+                warning: Color32::from_rgb(255, 210, 125),
+                radius_sm: 4.0,
+                radius: 6.0,
+                radius_lg: 10.0,
+                bevel: false,
+                pro: true,
+                round_chips: false,
+                tab_strip: Color32::from_rgb(14, 5, 8),
+                row_selected: Color32::from_rgb(92, 26, 38),
+                histogram_bg: Color32::from_rgb(9, 4, 6),
+                histogram_level: 225,
+                caption_close: Color32::from_rgb(228, 0, 43),
+                caption_close_text: Color32::WHITE,
+                scrim: Color32::from_black_alpha(120),
             },
             ThemeKind::Pro => Tokens {
                 kind,
@@ -818,11 +871,11 @@ impl Tokens {
 
     /// The background behind selected text in a text field (#3789): a subtle shade rather than
     /// egui's default blue. The monochrome Pro themes use a grey so a selection doesn't read as a
-    /// second accent; coloured themes keep their own accent. Scoped to text fields by
+    /// second accent; coloured themes (Carterware included) keep their own soft accent. Scoped to text fields by
     /// [`crate::widgets::text_field`], because `Visuals::selection` also fills selected list rows
     /// and slider trails, which must keep the theme's.
     pub fn field_selection(&self) -> Color32 {
-        if self.pro { Color32::from_gray(if self.dark() { 96 } else { 201 }) } else { self.accent_soft }
+        if self.pro && self.kind != ThemeKind::Carterware { Color32::from_gray(if self.dark() { 96 } else { 201 }) } else { self.accent_soft }
     }
 
     /// The 1 px ring round a slider knob, if the theme draws one: the Pro layouts' dark ring, and
@@ -841,6 +894,26 @@ impl Tokens {
     pub fn dark(&self) -> bool {
         self.kind.is_dark()
     }
+}
+
+/// Interface faces an embedding app ships in place of Inter and JetBrains Mono (its brand fonts).
+/// They lead their family stacks; the bundled faces stay behind them for glyphs they lack.
+#[derive(Clone, Copy, Debug)]
+pub struct UiFaces {
+    pub regular: &'static [u8],
+    pub medium: &'static [u8],
+    pub semibold: &'static [u8],
+    pub mono: &'static [u8],
+    /// Headings ([`display`]); without it they use the semibold face.
+    pub display: Option<&'static [u8]>,
+}
+
+static UI_FACES: std::sync::OnceLock<UiFaces> = std::sync::OnceLock::new();
+
+/// Use `faces` for the interface from the next [`install_fonts`] on. Call once, before
+/// `PhotocraftApp::setup_context`; returns false (keeping the first set) when already called.
+pub fn set_ui_faces(faces: UiFaces) -> bool {
+    UI_FACES.set(faces).is_ok()
 }
 
 /// Register Inter (UI) and JetBrains Mono (numbers) plus named weights.
@@ -872,6 +945,22 @@ pub fn install_fonts_with(ctx: &egui::Context, cjk: crate::cjk_fonts::Sources) {
     if let Some(mono) = mono {
         fonts.families.entry(FontFamily::Monospace).or_default().insert(0, mono);
     }
+    let faces = UI_FACES.get();
+    let mut medium: Vec<String> = medium.into_iter().collect();
+    let mut semibold: Vec<String> = semibold.into_iter().collect();
+    let mut display: Vec<String> = Vec::new();
+    if let Some(faces) = faces {
+        if let Some(name) = add(&mut fonts, "UiFace-Regular", faces.regular) {
+            fonts.families.entry(FontFamily::Proportional).or_default().insert(0, name);
+        }
+        if let Some(name) = add(&mut fonts, "UiFace-Mono", faces.mono) {
+            fonts.families.entry(FontFamily::Monospace).or_default().insert(0, name);
+        }
+        medium.splice(0..0, add(&mut fonts, "UiFace-Medium", faces.medium));
+        semibold.splice(0..0, add(&mut fonts, "UiFace-SemiBold", faces.semibold));
+        display.extend(faces.display.and_then(|bytes| add(&mut fonts, "UiFace-Display", bytes)));
+    }
+    display.extend(semibold.iter().cloned());
     // The optional craft-fonts input carries Japanese, Simplified Chinese, Korean, Arabic, Thai and
     // other faces. They are not registered into this static stack: `cjk_fonts` installs a
     // per-character font provider for them, so a broad Simplified Chinese face is not put in the
@@ -880,9 +969,9 @@ pub fn install_fonts_with(ctx: &egui::Context, cjk: crate::cjk_fonts::Sources) {
     // glyph once a broad face is discovered; see `cjk_fonts`.)
     // Named weights fall back to the default stack for missing glyphs.
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (fam, primary) in [("medium", medium), ("semibold", semibold)] {
-        let mut stack: Vec<String> = primary.into_iter().collect();
-        stack.extend(fallback.iter().cloned());
+    for (fam, primary) in [("medium", medium), ("semibold", semibold), ("display", display)] {
+        let mut stack = primary;
+        stack.extend(fallback.iter().filter(|name| !stack.contains(name)).cloned().collect::<Vec<_>>());
         fonts.families.insert(FontFamily::Name(fam.into()), stack);
     }
     let size = ui_font_size(ctx);
@@ -1002,6 +1091,10 @@ pub fn medium(size: f32) -> FontId {
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
+/// Headings: an embedding app's display face ([`UiFaces::display`]), else the semibold one.
+pub fn display(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("display".into()))
+}
 pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
@@ -1059,7 +1152,7 @@ pub fn apply(ctx: &egui::Context, kind: ThemeKind) {
             (TextStyle::Small, FontId::proportional(10.5)),
             (TextStyle::Body, FontId::proportional(if t.pro { 12.0 } else { 12.5 })),
             (TextStyle::Button, FontId::proportional(if t.pro { 12.0 } else { 12.5 })),
-            (TextStyle::Heading, semibold(15.0)),
+            (TextStyle::Heading, display(15.0)),
             (TextStyle::Monospace, FontId::monospace(12.0)),
         ]
         .into();

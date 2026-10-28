@@ -860,9 +860,7 @@ fn sheet_panels(app: &PhotocraftApp) -> Vec<String> {
     app.ui
         .docking
         .as_ref()
-        .map(|workspace| {
-            workspace.layout.floating.iter().filter(|window| window.id != PROPERTIES_WINDOW).flat_map(|window| window.panels().cloned()).collect()
-        })
+        .map(|workspace| workspace.layout.floating.iter().filter(|window| window.id != PROPERTIES_WINDOW).flat_map(|window| window.panels().cloned()).collect())
         .unwrap_or_default()
 }
 

@@ -9,9 +9,22 @@ use photocraft_codecs::{ChannelLayout, SampleType};
 /// 128 px: sharp at 20 pt on a 3× display, and the mipmaps keep it clean at 1×.
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.photocraft.png");
 
+static MARK_PNG: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+/// Show an embedding app's own icon (a PNG with its corners already rounded, 128 px for
+/// sharpness) instead of PhotoCraft's. Call once, before the first frame; returns false
+/// (keeping the first) when already called.
+pub fn set_mark_png(png: &'static [u8]) -> bool {
+    MARK_PNG.set(png).is_ok()
+}
+
 /// The icon's pixels (one transparent pixel if it couldn't be decoded, which a test rules out).
 fn decode() -> egui::ColorImage {
-    let rgba = photocraft_codecs::decode(ICON_PNG).ok().map(|img| img.convert(ChannelLayout::Rgba, SampleType::U8));
+    decode_png(MARK_PNG.get().copied().unwrap_or(ICON_PNG))
+}
+
+fn decode_png(png: &[u8]) -> egui::ColorImage {
+    let rgba = photocraft_codecs::decode(png).ok().map(|img| img.convert(ChannelLayout::Rgba, SampleType::U8));
     match rgba {
         Some(img) if img.data().len() == img.width() as usize * img.height() as usize * 4 => {
             egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.data())

@@ -39,3 +39,6 @@ eframe = { workspace = true, features = ["wgpu"] }
 log = { workspace = true }
 serde_json = { workspace = true }
 pollster = "0.4"
+
+[dev-dependencies]
+skrifa = "0.44"

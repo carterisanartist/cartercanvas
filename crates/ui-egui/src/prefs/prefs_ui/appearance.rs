@@ -56,6 +56,7 @@ pub(super) fn selected_theme(interface: &prefs::Interface, system: Option<egui::
             DarkTheme::AdwaitaDark => ThemeKind::AdwaitaDark,
             DarkTheme::BreezeDark => ThemeKind::BreezeDark,
             DarkTheme::SoftDark => ThemeKind::SoftDark,
+            DarkTheme::Carterware => ThemeKind::Carterware,
         }
     }
 }
@@ -107,6 +108,7 @@ pub(super) const LIGHT_THEME_OPTIONS: &[(&str, ThemeKind)] = &[
 ];
 
 pub(super) const DARK_THEME_OPTIONS: &[(&str, ThemeKind)] = &[
+    ("carterware", ThemeKind::Carterware),
     ("proMedium", ThemeKind::ProMedium),
     ("pro", ThemeKind::Pro),
     ("studio", ThemeKind::Studio),
@@ -215,13 +217,15 @@ pub(crate) fn sync_appearance(app: &mut PhotocraftApp, ctx: &egui::Context) {
 /// outlined when chosen. The name is the tooltip and the accessible label. A star badge on its
 /// corner adds the theme to (or removes it from) the favourites listed by the appearance
 /// button's menu; it shows while the swatch is hovered, and stays for a favourite.
+const SWATCH_SIZE: egui::Vec2 = vec2(30.0, 26.0);
+
 fn theme_swatch(ui: &mut egui::Ui, kind: ThemeKind, id: &str, selected: &mut String, favorites: &mut Vec<SavedTheme>) {
     const BADGE: f32 = 7.0;
     let t = Tokens::get(ui.ctx());
     let p = Tokens::for_kind(kind);
     let label = tl!(&choice_label(id)).to_string();
     let on = selected.as_str() == id;
-    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(SWATCH_SIZE, Sense::click());
     let painter = ui.painter();
     let inner = rect.shrink(3.0);
     painter.rect_filled(inner, 2.0, p.dock);
@@ -268,15 +272,26 @@ fn theme_swatch(ui: &mut egui::Ui, kind: ThemeKind, id: &str, selected: &mut Str
 fn theme_row(ui: &mut egui::Ui, title: &str, active: bool, selected: &mut String, favorites: &mut Vec<SavedTheme>, options: &[(&str, ThemeKind)]) {
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(tl!(title)).color(t.text_dim));
-    ui.horizontal(|ui| {
-        // Room for the favourite star badges on the swatch corners.
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for (id, kind) in options {
-            theme_swatch(ui, *kind, id, selected, favorites);
-        }
-        if active {
-            ui.add_space(6.0);
-            ui.label(RichText::new(tl!("Active")).color(t.accent_text).small());
+    // Room for the favourite star badges on the swatch corners.
+    const GAP: f32 = 6.0;
+    // As many swatches to a line as the cell has room for (more than one line when the dialog is
+    // narrow, a phone). Explicit lines, not a wrapping layout: inside a grid cell that reported
+    // the height of fewer lines than it drew, and the next row overlapped the last line.
+    let per_line = (((ui.available_width() + GAP) / (SWATCH_SIZE.x + GAP)).floor() as usize).max(1);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = GAP;
+        let lines: Vec<&[(&str, ThemeKind)]> = options.chunks(per_line).collect();
+        for (i, line) in lines.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for (id, kind) in *line {
+                    theme_swatch(ui, *kind, id, selected, favorites);
+                }
+                if active && i + 1 == lines.len() {
+                    ui.add_space(GAP);
+                    ui.label(RichText::new(tl!("Active")).color(t.accent_text).small());
+                }
+            });
         }
     });
     ui.end_row();

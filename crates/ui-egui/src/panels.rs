@@ -15,7 +15,7 @@ pub mod actions;
 pub mod adjust_ui;
 pub mod apply_color;
 pub(crate) mod blend_preview;
-pub(super) mod brand;
+pub mod brand;
 mod brush_controls;
 pub mod brush_panel;
 pub mod brush_preview;

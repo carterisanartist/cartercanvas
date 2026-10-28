@@ -139,6 +139,33 @@ fn pro_light_gray_and_light_themes() {
 }
 
 #[test]
+fn carterware_is_the_brand_palette_on_the_pro_layout() {
+    let kind = ThemeKind::Carterware;
+    let t = Tokens::for_kind(kind);
+    assert!(t.pro && t.dark() && !t.bevel && kind.is_pro() && kind.is_dark());
+    assert_eq!(t.accent, Color32::from_rgb(0xE4, 0x00, 0x2B));
+    assert_eq!(t.primary_bg, t.accent);
+    assert_eq!(t.canvas, Color32::from_rgb(0x09, 0x04, 0x06));
+    assert_eq!(t.card, Color32::from_rgb(0x1C, 0x0A, 0x0E));
+    assert_eq!(t.text, Color32::from_rgb(0xFF, 0xF5, 0xF6));
+    assert_eq!(t.text_dim, Color32::from_rgb(0xC9, 0xA5, 0xAB));
+    assert_eq!(t.warning, Color32::from_rgb(0xFF, 0xD2, 0x7D));
+    assert_eq!((kind.id(), kind.label()), ("carterware", "Carterware"));
+    assert_eq!(ThemeKind::from_name("Carterware"), Some(kind));
+    assert!(ThemeKind::ALL.contains(&kind));
+    for bg in [t.card, t.chrome, t.dock, t.field, t.hover, t.pressed, t.row_selected, t.tab_strip] {
+        assert!(contrast(t.text, bg) >= 4.5, "text on {bg:?}: {}", contrast(t.text, bg));
+        assert!(contrast(t.icon, bg) >= 3.0, "icon on {bg:?}");
+        assert!(contrast(t.text_dim, bg) >= 3.0, "dim text on {bg:?}");
+    }
+    assert!(contrast(t.text_faint, t.card) >= 2.0, "faint text");
+    assert!(contrast(t.accent_text, t.card) >= 3.0, "accent text");
+    assert!(contrast(t.primary_text, t.primary_bg) >= 4.5, "primary button label");
+    // A crimson theme keeps a crimson text selection rather than the monochrome Pro grey.
+    assert_eq!(t.field_selection(), t.accent_soft);
+}
+
+#[test]
 fn field_selection_is_grey_only_for_the_monochrome_pro_themes() {
     // #3789: a text field's selection is a subtle grey in the monochrome Pro themes, not a
     // second blue accent; coloured themes keep their accent.
