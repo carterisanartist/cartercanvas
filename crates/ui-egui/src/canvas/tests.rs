@@ -1347,6 +1347,62 @@ fn start_screen_buttons_stay_inside_a_narrow_canvas() {
     }
 }
 
+/// A phone's Home screen: the title, the subtitle and the buttons fit its narrow canvas, the
+/// buttons show no keyboard shortcuts, and the hint points at Files rather than a window drop.
+#[test]
+fn phone_start_screen_fits_and_drops_keyboard_hints() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    // Every width from a narrow phone to the full card, so the title's shrink and stack
+    // thresholds are crossed.
+    for width in (240..=470).step_by(5).map(|w| w as f32) {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.ui.compact = true;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(width, 760.0)).build_ui_state(
+            |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+                if *ready {
+                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| document_area(app, ui));
+                }
+            },
+            (app, false),
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::default());
+        h.state_mut().1 = true;
+        h.run_steps(3);
+        for label in ["PhotoCraft", "open source", "New document", "Open…", "Create a new document", "Open a photo or PSD from Files"] {
+            let nodes: Vec<_> = h.query_all_by_label_contains(label).collect();
+            assert!(!nodes.is_empty(), "`{label}` is shown at {width} points");
+            for node in nodes {
+                let r = node.rect();
+                assert!(r.left() >= -0.5 && r.right() <= width + 0.5, "`{label}` is clipped in a {width}-point-wide phone: {r:?}");
+                let text = node.accesskit_node().label().unwrap_or_default();
+                assert!(!text.contains('⌘') && !text.contains("Ctrl"), "no shortcut on a phone: {text}");
+            }
+        }
+        assert!(h.query_by_label_contains("Drop an image").is_none(), "a phone has no window to drop on");
+    }
+}
+
+/// The Home title shrinks, then moves its byline below, rather than running off a narrow card.
+#[test]
+fn home_title_fits_any_card_width() {
+    let ctx = egui::Context::default();
+    PhotocraftApp::setup_context(&ctx, crate::theme::ThemeKind::default());
+    let mut checked = 0;
+    let mut output = ctx.run_ui(Default::default(), |ui| {
+        let full = super::start_screen::home_title(ui, 460.0);
+        assert!(!full.stacked, "a desktop card keeps the byline beside the title");
+        for width in [180.0, 240.0, 280.0, 320.0, 360.0, 400.0, 460.0] {
+            let fitted = super::start_screen::home_title(ui, width);
+            let row = if fitted.stacked { fitted.title.size().x.max(fitted.by.size().x) } else { fitted.title.size().x + 10.0 + fitted.by.size().x };
+            assert!(row <= width + 0.5, "{width}: {row}");
+            assert!(fitted.title.size().x <= full.title.size().x + 0.5, "{width}: the title never grows");
+            checked += 1;
+        }
+    });
+    output.textures_delta.clear();
+    assert_eq!(checked, 7);
+}
+
 /// #4382: Interface › Show home recent files off hides the Home screen's list, not the recents.
 #[test]
 fn home_recent_list_hides_when_the_preference_is_off() {

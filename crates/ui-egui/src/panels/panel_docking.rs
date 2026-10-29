@@ -61,6 +61,10 @@ const DOCK_LABELS: &[(&str, &str)] = &[
 const FLOAT_AREA: egui::Rect = egui::Rect::from_min_max(egui::pos2(376.0, 116.0), egui::pos2(1400.0, 900.0));
 const FLOAT_SIZE: egui::Vec2 = egui::vec2(300.0, 400.0);
 
+/// The dock's least tab width on a touch screen: wider than any panel's name, so no tab
+/// shrinks below its natural width (a narrower name keeps its own).
+const TOUCH_MIN_TAB_WIDTH: f32 = 400.0;
+
 fn area_id() -> egui::Id {
     egui::Id::unique("photocraft-panel-docking")
 }
@@ -585,6 +589,11 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     style.accent = t.accent;
     style.right_to_left = crate::direction::is_rtl();
     style.new_dock_zones = true;
+    if crate::theme::touch(ui.ctx()) {
+        // No hover shows a cut tab's name on a touch screen: tabs keep their whole names and
+        // the ones that don't fit go to the overflow menu.
+        style.min_tab_width = TOUCH_MIN_TAB_WIDTH;
+    }
     let style = style.localized(|key| DOCK_LABELS.iter().find(|(k, _)| *k == key).map(|(_, english)| tl!(english).to_string()));
     let mut dock = craft_ui::docking::DockArea::new(area)
         .locked(locked)

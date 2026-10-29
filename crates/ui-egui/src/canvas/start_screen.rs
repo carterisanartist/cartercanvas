@@ -4,6 +4,9 @@ use super::{PhotocraftApp, Rect, Sense};
 /// The Home screen's card is this wide when the canvas has room, and as wide as the canvas when it doesn't.
 const HOME_CARD_WIDTH: f32 = 460.0;
 
+/// Least space between a narrow canvas's edges and the Home screen's card.
+const HOME_CARD_MARGIN: f32 = 12.0;
+
 /// Least width of each of the Home screen's New document and Open buttons.
 const HOME_BUTTON_WIDTH: f32 = 190.0;
 
@@ -22,28 +25,48 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let recent_h = if recent.is_empty() { 0.0 } else { 34.0 + recent.len() as f32 * HOME_RECENT_ROW };
     // A tiling window manager can give the canvas less room than the card wants: shrink the card
     // to fit, and stack the buttons when they don't fit side by side.
-    let new_label = crate::shortcuts::command_label(app, "New document…", "file.new");
-    let open_label = crate::shortcuts::command_label(app, "Open…", "file.open");
-    let card_width = HOME_CARD_WIDTH.min(area.width());
+    // A phone has no keyboard to press the shortcuts on.
+    let (new_label, open_label) = if app.ui.compact {
+        (tl!("New document…").to_string(), tl!("Open…").to_string())
+    } else {
+        (crate::shortcuts::command_label(app, "New document…", "file.new"), crate::shortcuts::command_label(app, "Open…", "file.open"))
+    };
+    let card_width = HOME_CARD_WIDTH.min(area.width() - 2.0 * HOME_CARD_MARGIN).max(0.0);
+    let title = home_title(ui, card_width);
     let button_width = HOME_BUTTON_WIDTH.max(crate::widgets::button_width(ui, &[&new_label, &open_label]));
     let side_by_side = 2.0 * button_width + HOME_BUTTON_GAP <= card_width;
     // Stacked buttons take one more row.
     let stacked_h = if side_by_side { 0.0 } else { 44.0 };
-    let card = Rect::from_center_size(area.center(), egui::vec2(card_width, 330.0 + recent_h + stacked_h));
+    let stacked_title_h = if title.stacked { title.by.size().y + 2.0 } else { 0.0 };
+    let card = Rect::from_center_size(area.center(), egui::vec2(card_width, 330.0 + recent_h + stacked_h + stacked_title_h));
     ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
         ui.vertical_centered(|ui| {
-            ui.horizontal(|ui| {
-                let title = ui.painter().layout_no_wrap(tl!("PhotoCraft").into(), crate::theme::semibold(38.0), t.text);
-                let by = ui.painter().layout_no_wrap(tl!("open source").into(), egui::FontId::proportional(13.0), t.text_faint);
-                let total = title.size().x + by.size().x + 10.0;
-                ui.add_space(((card.width() - total) / 2.0).max(0.0));
-                let (r, _) = ui.allocate_exact_size(title.size(), Sense::hover());
+            let HomeTitle { title, by, stacked } = title;
+            let name = |resp: egui::Response, text: &str| resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+            if stacked {
+                let (r, resp) = ui.allocate_exact_size(title.size(), Sense::hover());
+                name(resp, title.text());
                 ui.painter().galley(r.min, title, t.text);
-                let (r2, _) = ui.allocate_exact_size(egui::vec2(by.size().x + 10.0, r.height()), Sense::hover());
-                ui.painter().galley(egui::pos2(r2.left() + 10.0, r.bottom() - by.size().y - 8.0), by, t.text_faint);
-            });
+                let (r2, resp) = ui.allocate_exact_size(by.size(), Sense::hover());
+                name(resp, by.text());
+                ui.painter().galley(r2.min, by, t.text_faint);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let total = title.size().x + by.size().x + HOME_TITLE_GAP;
+                    ui.add_space(((card.width() - total) / 2.0).max(0.0));
+                    let (r, resp) = ui.allocate_exact_size(title.size(), Sense::hover());
+                    name(resp, title.text());
+                    let by_h = by.size().y;
+                    ui.painter().galley(r.min, title, t.text);
+                    ui.add_space(HOME_TITLE_GAP);
+                    let (r2, resp) = ui.allocate_exact_size(egui::vec2(by.size().x, r.height()), Sense::hover());
+                    name(resp, by.text());
+                    ui.painter().galley(egui::pos2(r2.left(), r.bottom() - by_h - 8.0), by, t.text_faint);
+                });
+            }
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(tl!("Create a new document or open an existing file.")).color(t.text_dim).size(14.0));
+            ui.add(egui::Label::new(egui::RichText::new(tl!("Create a new document or open an existing file.")).color(t.text_dim).size(14.0)).wrap());
             ui.add_space(22.0);
             let (mut new_clicked, mut open_clicked) = (false, false);
             if side_by_side {
@@ -66,14 +89,18 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 let _ = app.open_dialog_file();
             }
             ui.add_space(22.0);
-            ui.horizontal(|ui| {
-                let msg = start_screen_drop_hint(app);
-                let g = ui.painter().layout_no_wrap(msg.to_string(), egui::FontId::proportional(12.5), t.text_faint);
-                ui.add_space(((card.width() - g.size().x - 24.0) / 2.0).max(0.0));
-                let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-                crate::icons::paint(ui, r, "image", 15.0, t.text_faint);
-                ui.label(egui::RichText::new(msg).color(t.text_faint));
-            });
+            let msg = start_screen_drop_hint(app);
+            let g = ui.painter().layout_no_wrap(msg.to_string(), egui::FontId::proportional(12.5), t.text_faint);
+            if g.size().x + 24.0 <= card.width() {
+                ui.horizontal(|ui| {
+                    ui.add_space(((card.width() - g.size().x - 24.0) / 2.0).max(0.0));
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                    crate::icons::paint(ui, r, "image", 15.0, t.text_faint);
+                    ui.label(egui::RichText::new(msg).color(t.text_faint));
+                });
+            } else {
+                ui.add(egui::Label::new(egui::RichText::new(msg).color(t.text_faint)).wrap());
+            }
             if !recent.is_empty() {
                 ui.add_space(22.0);
                 home_recent(app, ui, &recent);
@@ -86,9 +113,49 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     });
 }
 
-/// Wayland has no native file drops (winit 0.30, #386), so the hint offers File › Open and paste.
+/// The Home screen title's full size, and the least it shrinks to before the byline moves below it.
+const HOME_TITLE_SIZE: f32 = 38.0;
+const HOME_TITLE_MIN_SIZE: f32 = 28.0;
+
+/// Space between the title and its byline when they share a row.
+const HOME_TITLE_GAP: f32 = 10.0;
+
+/// The Home screen's title and byline, laid out for the card's width.
+pub(super) struct HomeTitle {
+    pub(super) title: std::sync::Arc<egui::Galley>,
+    pub(super) by: std::sync::Arc<egui::Galley>,
+    /// The byline sits under the title rather than beside it.
+    pub(super) stacked: bool,
+}
+
+/// Lays the title out at full size when it fits beside its byline; otherwise shrinks it
+/// (down to [`HOME_TITLE_MIN_SIZE`]) to fit, and if it still doesn't, puts the byline under it
+/// and shrinks the title to the card's width. A phone is narrower than the full-size row.
+pub(super) fn home_title(ui: &egui::Ui, width: f32) -> HomeTitle {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let painter = ui.painter();
+    let layout = |size: f32| painter.layout_no_wrap(tl!("PhotoCraft").into(), crate::theme::semibold(size), t.text);
+    let by = painter.layout_no_wrap(tl!("open source").into(), egui::FontId::proportional(13.0), t.text_faint);
+    let full = layout(HOME_TITLE_SIZE);
+    let beside = width - by.size().x - HOME_TITLE_GAP;
+    let title_w = full.size().x.max(1.0);
+    if title_w <= beside {
+        return HomeTitle { title: full, by, stacked: false };
+    }
+    let fit = HOME_TITLE_SIZE * beside / title_w;
+    if fit >= HOME_TITLE_MIN_SIZE {
+        return HomeTitle { title: layout(fit.floor()), by, stacked: false };
+    }
+    let alone = (HOME_TITLE_SIZE * width / title_w).floor().clamp(12.0, HOME_TITLE_SIZE);
+    HomeTitle { title: layout(alone), by, stacked: true }
+}
+
+/// A phone's window is the whole screen, so its hint leads with Files; Wayland has no native file
+/// drops (winit 0.30, #386), so the hint offers File › Open and paste.
 pub(super) fn start_screen_drop_hint(app: &PhotocraftApp) -> std::borrow::Cow<'static, str> {
-    if app.services.is_wayland {
+    if app.ui.compact {
+        tl!("Open a photo or PSD from Files, or drag one in from another app.").into()
+    } else if app.services.is_wayland {
         crate::i18n::fmt(tl!("Use File › Open, or paste a copied image with {paste}."), &[("paste", &crate::notices::paste_hint(app))]).into()
     } else {
         tl!("Drop an image or PSD anywhere to open it.").into()

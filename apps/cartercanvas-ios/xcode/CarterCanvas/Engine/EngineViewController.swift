@@ -1,6 +1,7 @@
 import CarterCanvasEngine
 import os
 import UIKit
+import UniformTypeIdentifiers
 
 /// Owns the engine: creates it on the Metal view's layer, ticks it from a display link, and
 /// forwards lifecycle, keyboard and file events to it.
@@ -33,6 +34,7 @@ final class EngineViewController: UIViewController {
         keyInput.presses = { [weak self] presses, down in self?.handlePresses(presses, down: down) ?? presses }
         keyInput.isUserInteractionEnabled = false
         canvasView.addSubview(keyInput)
+        canvasView.addInteraction(UIDropInteraction(delegate: self))
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
     }
@@ -92,6 +94,9 @@ final class EngineViewController: UIViewController {
             startFailed = true
             showStartFailure(log: config.appendingPathComponent("Logs/cartercanvas.log"))
             return
+        }
+        if ProcessInfo.processInfo.isiOSAppOnMac {
+            cc_set_desktop(engine, true)
         }
         resize(force: true)
         let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick(_:)))
@@ -257,6 +262,78 @@ final class EngineViewController: UIViewController {
     private func stopRepeat() {
         keyRepeat?.timer?.invalidate()
         keyRepeat = nil
+    }
+}
+
+// MARK: Drag and drop
+
+/// Photos and documents dragged in from Files, Photos or another app open as documents, like a
+/// drop on the desktop app's window.
+extension EngineViewController: UIDropInteractionDelegate {
+    static let droppableTypes: [UTType] = [.image, UTType("com.carterware.cartercanvas.pcraft") ?? .data]
+
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+        session.hasItemsConforming(toTypeIdentifiers: Self.droppableTypes.map(\.identifier))
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: session.localDragSession == nil ? .copy : .cancel)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+        let folder = Self.dropFolder()
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var copied: [(Int, URL)] = []
+        for (index, item) in session.items.enumerated() {
+            let provider = item.itemProvider
+            guard let type = Self.droppableTypes.lazy.compactMap({ t in provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: t) == true } }).first else { continue }
+            group.enter()
+            // The provider's file is deleted when the handler returns, so copy it out first.
+            provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                defer { group.leave() }
+                guard let url else { return }
+                let name = provider.suggestedName.flatMap { Self.fileName($0, like: url) } ?? url.lastPathComponent
+                lock.lock()
+                defer { lock.unlock() }
+                let target = Self.unique(folder.appendingPathComponent(name))
+                do {
+                    try FileManager.default.copyItem(at: url, to: target)
+                    copied.append((index, target))
+                } catch {
+                    os_log(.error, "CarterCanvas couldn't copy a dropped file: %{public}@", error.localizedDescription)
+                }
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.open(urls: copied.sorted { $0.0 < $1.0 }.map(\.1))
+        }
+    }
+
+    /// Dropped files are copied into the app's Documents (On My iPhone › CarterCanvas › Dropped in
+    /// Files), so saving the opened document keeps working after the drag source is gone.
+    private static func dropFolder() -> URL {
+        let folder = directory(.documentDirectory).appendingPathComponent("Dropped", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// The provider's suggested name, with the delivered file's extension when it has none.
+    private static func fileName(_ suggested: String, like url: URL) -> String? {
+        let cleaned = suggested.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return nil }
+        let ext = url.pathExtension
+        return (cleaned as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(cleaned).\(ext)" : cleaned
+    }
+
+    private static func unique(_ url: URL) -> URL {
+        guard FileManager.default.fileExists(atPath: url.path) else { return url }
+        let stem = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension, dir = url.deletingLastPathComponent()
+        for n in 2...999 {
+            let candidate = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return dir.appendingPathComponent(UUID().uuidString + (ext.isEmpty ? "" : ".\(ext)"))
     }
 }
 

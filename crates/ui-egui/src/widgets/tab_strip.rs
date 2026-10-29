@@ -15,6 +15,13 @@ pub fn fit(natural: &[f32], selected: usize, avail: f32, min_w: f32, chevron_w: 
     craft_ui::tabs::fit(natural, selected, avail, min_w, chevron_w)
 }
 
+/// Fit a panel tab strip for the input in use. A touch screen has no hover to show a cut tab's
+/// full name, so its tabs keep their whole labels and the ones that don't fit go to the »
+/// menu; with a pointer they shrink first ([`fit`]).
+pub fn fit_for(touch: bool, natural: &[f32], selected: usize, avail: f32, min_w: f32) -> TabFit {
+    if touch { craft_ui::tabs::fit_whole(natural, selected, avail, CHEVRON_W) } else { fit(natural, selected, avail, min_w, CHEVRON_W) }
+}
+
 /// A label laid out on one row no wider than `max_w`, cut with '…' when it doesn't fit.
 pub fn elided(ui: &Ui, text: &str, font: egui::FontId, color: egui::Color32, max_w: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
@@ -80,7 +87,7 @@ fn tabs_in(
     let names: Vec<&str> = panel_ids.iter().map(|n| tl!(n)).collect();
     let translated_tabs = names.as_slice();
     let natural: Vec<f32> = translated_tabs.iter().map(|n| ui.painter().layout_no_wrap((*n).to_owned(), font.clone(), t.text).size().x + pad).collect();
-    let f = fit(&natural, *selected, area.width(), min_w, CHEVRON_W);
+    let f = fit_for(theme::touch(ui.ctx()), &natural, *selected, area.width(), min_w);
     let mut x = area.left();
     let mut context = None;
     for &(i, w) in &f.shown {
@@ -192,6 +199,24 @@ mod tests {
             assert_eq!(f.shown.len() + f.overflow.len(), 4);
             assert!(f.shown.windows(2).all(|w| w[0].0 < w[1].0), "tab order kept");
         }
+    }
+
+    #[test]
+    fn touch_strips_keep_whole_labels_and_overflow_the_rest() {
+        // Swatches, Color, Gradients, Patterns in a narrow iPad column.
+        let natural = [78.0, 56.0, 84.0, 76.0];
+        for sel in 0..4 {
+            let f = fit_for(true, &natural, sel, 230.0, 44.0);
+            assert!(f.shown.iter().all(|&(i, w)| (w - natural[i]).abs() < 1e-3), "{sel}: no tab is cut: {f:?}");
+            assert!(f.shown.iter().any(|(i, _)| *i == sel), "{sel}: the selected tab stays: {f:?}");
+            assert!(!f.overflow.is_empty(), "{sel}: {f:?}");
+            assert!(total(&f) + f.overflow_width <= 230.0 + 1e-3, "{f:?}");
+            assert_eq!(f.shown.len() + f.overflow.len(), 4);
+        }
+        let pointer = fit_for(false, &natural, 0, 230.0, 44.0);
+        assert!(pointer.overflow.is_empty(), "with a pointer the tabs shrink instead: {pointer:?}");
+        let roomy = fit_for(true, &natural, 2, 400.0, 44.0);
+        assert!(roomy.overflow.is_empty() && roomy.shown.len() == 4, "{roomy:?}");
     }
 
     #[test]

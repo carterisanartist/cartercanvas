@@ -77,6 +77,8 @@ pub struct Host {
     screenshots: Vec<egui::ScreenshotCallback>,
     /// Folders the engine asked to show in the Files app (Reveal).
     shell_urls: std::sync::mpsc::Receiver<String>,
+    /// Running on a Mac ([`Host::set_desktop`]).
+    desktop: bool,
 }
 
 impl Host {
@@ -152,6 +154,7 @@ impl Host {
             surface_lost: false,
             screenshots: Vec::new(),
             shell_urls: photocraft_engine::shell_open::connect(),
+            desktop: false,
         })
     }
 
@@ -163,12 +166,22 @@ impl Host {
     pub fn resize(&mut self, viewport: Viewport) {
         if viewport != self.viewport {
             self.viewport = viewport;
-            photocraft_ui_egui::theme::set_auto_zoom(touch_zoom(viewport.size_points()));
+            photocraft_ui_egui::theme::set_auto_zoom(auto_zoom_for(viewport.size_points(), self.desktop));
             self.surface_config.width = viewport.width_px.max(1);
             self.surface_config.height = viewport.height_px.max(1);
             self.surface.configure(&self.rs.device, &self.surface_config);
             self.needs_frame = true;
         }
+    }
+
+    /// The iPad app on a Mac (`desktop`): the desktop layout, controls at their desktop size and
+    /// mouse-sized hit areas; back to the touch layout otherwise.
+    pub fn set_desktop(&mut self, desktop: bool) {
+        self.desktop = desktop;
+        photocraft_ui_egui::theme::set_auto_zoom(auto_zoom_for(self.viewport.size_points(), desktop));
+        self.app.set_touch(&self.ctx, !desktop);
+        self.ctx.request_repaint();
+        self.needs_frame = true;
     }
 
     pub fn set_focused(&mut self, focused: bool) {
@@ -438,6 +451,12 @@ impl Host {
     }
 }
 
+/// The UI zoom for a view of `view` points: 1 on a Mac ([`Host::set_desktop`]), else
+/// [`touch_zoom`].
+pub fn auto_zoom_for(view: egui::Vec2, desktop: bool) -> f32 {
+    if desktop { 1.0 } else { touch_zoom(view) }
+}
+
 /// Interface › UI Scale › Auto on a touch screen: every control a little larger than on the
 /// desktop on a phone-sized view, and larger again on an iPad-sized one, so buttons, rows and
 /// fields meet finger sizes while keeping their proportions. `view` is the view in UIKit points.
@@ -564,6 +583,14 @@ mod tests {
         assert_eq!(keyboard_for(true, false), Keyboard::Text);
         assert_eq!(keyboard_for(true, true), Keyboard::Numbers);
         assert_eq!([Keyboard::Hidden as u32, Keyboard::Text as u32, Keyboard::Numbers as u32], [0, 1, 2], "cartercanvas.h's CC_KEYBOARD_*");
+    }
+
+    #[test]
+    fn a_mac_gets_the_desktop_size_whatever_the_window() {
+        for view in [vec2(1440.0, 900.0), vec2(600.0, 500.0), vec2(1032.0, 1376.0)] {
+            assert_eq!(auto_zoom_for(view, true), 1.0, "{view:?}");
+            assert_eq!(auto_zoom_for(view, false), touch_zoom(view), "{view:?}");
+        }
     }
 
     #[test]

@@ -292,6 +292,13 @@ pub extern "C" fn cc_set_focused(app: *mut CcApp, focused: bool) {
     with_app(app, "cc_set_focused", (), |h| h.set_focused(focused));
 }
 
+/// The iPad app runs on a Mac (true): the desktop layout at desktop size, laid out for a mouse
+/// and keyboard rather than fingers.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_set_desktop(app: *mut CcApp, desktop: bool) {
+    with_app(app, "cc_set_desktop", (), |h| h.set_desktop(desktop));
+}
+
 /// The app is entering the background: flushes autosaves.
 #[unsafe(no_mangle)]
 pub extern "C" fn cc_background(app: *mut CcApp) {

@@ -124,6 +124,8 @@ void cc_open_paths(CCApp *app, const char *paths_json);
 void cc_image_sink_put(void *sink, uint32_t width, uint32_t height, const uint8_t *rgba, size_t len);
 
 void cc_set_focused(CCApp *app, bool focused);
+/// The iPad app runs on a Mac: desktop layout and size (mouse and keyboard, not fingers).
+void cc_set_desktop(CCApp *app, bool desktop);
 void cc_background(CCApp *app);
 void cc_memory_warning(CCApp *app);
 bool cc_has_unsaved(CCApp *app);

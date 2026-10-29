@@ -904,3 +904,34 @@ fn the_active_tab_stands_out_from_the_strip_in_every_theme() {
         assert!(diff >= 18, "{kind:?}: strip {strip:?} and active tab {active:?} look alike");
     }
 }
+
+/// A touch screen has no hover to show a cut tab's name: the dock's tabs keep their whole
+/// names and the ones that don't fit go to the overflow menu, where with a pointer they shrink.
+#[test]
+fn touch_dock_tabs_overflow_instead_of_shrinking() {
+    use craft_ui::docking::{DockArea, Hit};
+    let group = ["color", "swatches", "gradients", "patterns"];
+    let tabs = |h: &Harness<'static, PhotocraftApp>| -> (Vec<(String, egui::Rect)>, bool) {
+        let hits = DockArea::<String>::hit_rects(&h.ctx, area_id());
+        let shown = hits.iter().filter_map(|(hit, r)| match hit { Hit::Tab(p) if group.contains(&p.as_str()) => Some((p.clone(), *r)), _ => None }).collect();
+        let overflow = hits.iter().any(|(hit, _)| matches!(hit, Hit::Overflow(p) if group.contains(&p.as_str())));
+        (shown, overflow)
+    };
+    let pointer = harness(app(), vec2(1280.0, 800.0));
+    let (pointer_tabs, pointer_overflow) = tabs(&pointer);
+    assert_eq!(pointer_tabs.len(), 4, "with a pointer every tab stays on the strip: {pointer_tabs:?}");
+    assert!(!pointer_overflow);
+    let mut touch = harness(app(), vec2(1280.0, 800.0));
+    let ctx = touch.ctx.clone();
+    touch.state_mut().set_touch(&ctx, true);
+    touch.run_steps(4);
+    let (touch_tabs, touch_overflow) = tabs(&touch);
+    assert!(touch_overflow && touch_tabs.len() < 4, "the tabs that don't fit overflow: {touch_tabs:?}");
+    // Labels at their natural width: the font the dock draws tabs in, plus some padding.
+    let font = craft_ui::docking::DockStyle::from_ui(&egui::Ui::new(ctx.clone(), egui::Id::unique("dock-font-probe"), egui::UiBuilder::new())).font;
+    for (panel, r) in &touch_tabs {
+        let name = PANELS.iter().find(|p| p.0 == panel).map_or(panel.as_str(), |p| p.1);
+        let natural = ctx.fonts_mut(|f| f.layout_no_wrap(name.to_owned(), font.clone(), egui::Color32::WHITE)).size().x;
+        assert!(r.width() > natural, "{panel} is cut on a touch screen: {} < {natural}", r.width());
+    }
+}
