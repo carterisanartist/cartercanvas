@@ -47,7 +47,9 @@ fn documents(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         open_on_double_click(app, ui, area);
         return;
     }
-    if !app.ui.view.hides_tabs() || opening {
+    // A phone shows a lone document without a tab: the title bar already names it.
+    let lone_on_phone = crate::panels::phone(app) && n <= 1;
+    if (!app.ui.view.hides_tabs() && !lone_on_phone) || opening {
         // Flat Spectrum tabs sit directly against the canvas. The parent's default vertical
         // item spacing would otherwise leave a visible gap below the tab strip (#2188).
         let spacing = ui.spacing().item_spacing.y;

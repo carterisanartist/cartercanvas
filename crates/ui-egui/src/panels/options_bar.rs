@@ -47,7 +47,7 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
         .show(ui, |ui| {
             ui.style_mut().spacing.scroll = egui::style::ScrollStyle { bar_width: 4.0, ..egui::style::ScrollStyle::floating() };
-            egui::ScrollArea::horizontal().id_salt("tool-options").auto_shrink([false, false]).show(ui, |ui| {
+            let scrolled = egui::ScrollArea::horizontal().id_salt("tool-options").auto_shrink([false, false]).show(ui, |ui| {
                 // Font ink can extend beyond its advance width at fractional positions.
                 // Include its gutter in the container layout, including right-aligned actions.
                 egui::Frame::NONE.inner_margin(egui::Margin { right: 2, ..Default::default() }).show(ui, |ui| {
@@ -142,6 +142,10 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     reveal_focused_control(ui);
                 });
             });
+            // A phone shows a few options at a time: fades mark the ends with more to scroll to.
+            if super::phone(app) {
+                super::phone_bars::edge_fades(ui, &t, scrolled.inner_rect, scrolled.state.clamped_offset().x, scrolled.content_size.x, scrolled.inner_rect.width());
+            }
         });
 }
 

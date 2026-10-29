@@ -222,13 +222,21 @@ impl PhotocraftApp {
         if (chrome || tabbed_in) && self.ui.panels.menu_bar {
             panels::title_bar(self, ui);
         }
-        if (chrome && self.ui.panels.options_bar) || tabbed_in {
+        // A phone has the tools and panel tabs along the bottom instead of the status bar, the
+        // toolbar column and the rail (`panels::phone_bars`). With nothing open (the Home Screen)
+        // it shows neither tools nor their options: there is nothing to use them on.
+        let phone = panels::phone(self);
+        let phone_idle = phone && self.session.documents().is_empty() && self.jobs.opens.is_empty();
+        if ((chrome && self.ui.panels.options_bar) || tabbed_in) && !phone_idle {
             panels::options_bar(self, ui);
         }
-        if chrome && self.ui.panels.status_bar {
+        if chrome && self.ui.panels.status_bar && !phone {
             panels::status_bar(self, ui);
         }
-        if (chrome && self.ui.panels.toolbar) || tabbed_in {
+        if phone && !phone_idle && ((chrome && self.ui.panels.toolbar) || tabbed_in) {
+            panels::phone_bars(self, ui);
+        }
+        if ((chrome && self.ui.panels.toolbar) || tabbed_in) && !phone {
             panels::toolbar(self, ui);
         }
         // craft-ui's layout holds the canvas as its protected `canvas` panel.
@@ -242,6 +250,9 @@ impl PhotocraftApp {
                 canvas::document_area(self, ui);
             });
             panels::properties_window(self, &ctx);
+        }
+        if phone {
+            panels::phone_overlays(self, &ctx);
         }
         brush_panel::window(self, &ctx);
         preset_panels::windows(self, &ctx);

@@ -1,0 +1,238 @@
+//! The phone layout's bottom bars and canvas chips.
+
+use egui::{Event, Pos2};
+
+use super::*;
+
+const SCREEN: egui::Vec2 = vec2(1200.0, 800.0);
+
+fn app() -> PhotocraftApp {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.set_compact(true);
+    app.ui.touch = true;
+    app
+}
+
+fn context() -> egui::Context {
+    let ctx = egui::Context::default();
+    PhotocraftApp::setup_context(&ctx, crate::theme::ThemeKind::ALL[0]);
+    ctx
+}
+
+fn frame(app: &mut PhotocraftApp, ctx: &egui::Context, time: f64, events: Vec<Event>) {
+    let mut out = ctx.run_ui(
+        egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), ..Default::default() },
+        |ui| {
+            phone_bars(app, ui);
+            phone_overlays(app, ui.ctx());
+        },
+    );
+    out.textures_delta.clear();
+}
+
+fn press(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+fn tap(app: &mut PhotocraftApp, ctx: &egui::Context, time: f64, pos: Pos2) {
+    frame(app, ctx, time, vec![Event::PointerMoved(pos), press(pos, true)]);
+    frame(app, ctx, time + 0.05, vec![press(pos, false)]);
+    frame(app, ctx, time + 0.1, vec![]);
+}
+
+/// The strip's tool-sized buttons from its last pass, left to right: the tool slots, then Quick
+/// Mask and Edit Toolbar.
+fn strip_buttons(ctx: &egui::Context) -> Vec<Rect> {
+    let mut rects: Vec<Rect> = ctx.viewport(|v| {
+        v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.rect.size() == egui::Vec2::splat(TOOL_BUTTON) && w.sense.senses_click()).map(|w| w.rect).collect()
+    });
+    rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    rects.dedup();
+    rects
+}
+
+fn slot_position(tool: Tool) -> usize {
+    visible_sections(&[]).iter().flatten().position(|(_, slot)| slot.contains(&tool)).unwrap()
+}
+
+fn flyout_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<(usize, Rect)>(egui::Id::unique("phone-tool-flyout"))).is_some()
+}
+
+fn layer_shown(ctx: &egui::Context, area: &str) -> bool {
+    ctx.viewport(|v| v.prev_pass.widgets.layers().any(|(layer, w)| layer.id == egui::Id::unique(area) && !w.is_empty()))
+}
+
+#[test]
+fn the_phone_layout_is_the_compact_layout_on_a_touch_screen() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    assert!(!phone(&app));
+    app.set_compact(true);
+    assert!(!phone(&app), "a narrow desktop window keeps its pointer-sized chrome");
+    app.ui.touch = true;
+    assert!(phone(&app));
+    app.set_compact(false);
+    assert!(!phone(&app), "an iPad is touch but not compact");
+}
+
+#[test]
+fn every_icon_the_bars_draw_exists() {
+    for name in TABS.iter().map(|t| t.0).chain([ZOOM_ICON, QUICK_MASK_ICON, MORE_ICON]) {
+        assert!(icons::exists(name), "{name} would draw as a blank square");
+    }
+}
+
+#[test]
+fn the_strip_has_every_visible_tool_slot_then_quick_mask_and_edit_toolbar() {
+    let mut app = app();
+    let ctx = context();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    frame(&mut app, &ctx, 0.1, vec![]);
+    let slots = visible_sections(&[]).iter().map(Vec::len).sum::<usize>();
+    let buttons = strip_buttons(&ctx);
+    assert_eq!(buttons.len(), slots + 2, "{buttons:?}");
+    let bars_top = SCREEN.y - phone_bars_height();
+    assert!(buttons.iter().all(|r| r.top() > bars_top && r.bottom() < bars_top + 1.0 + TOOL_ROW), "the tool row holds them");
+    assert!(buttons[0].left() > CHIPS_W, "the colour chips come first");
+}
+
+#[test]
+fn a_tap_picks_a_tool_and_a_long_press_offers_its_other_tools() {
+    let mut app = app();
+    let ctx = context();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    frame(&mut app, &ctx, 0.1, vec![]);
+    let brush = strip_buttons(&ctx)[slot_position(Tool::Brush)].center();
+    tap(&mut app, &ctx, 1.0, brush);
+    assert_eq!(app.ui.tool, Tool::Brush);
+    assert!(!flyout_open(&ctx), "a tap doesn't open the flyout");
+
+    frame(&mut app, &ctx, 2.0, vec![Event::PointerMoved(brush), press(brush, true)]);
+    assert!(!flyout_open(&ctx));
+    frame(&mut app, &ctx, 2.4, vec![]);
+    assert!(flyout_open(&ctx), "held past the long-press time");
+    frame(&mut app, &ctx, 2.45, vec![press(brush, false)]);
+    frame(&mut app, &ctx, 2.5, vec![]);
+    assert!(flyout_open(&ctx), "the release that ends the hold leaves it open");
+
+    let menu = ctx.memory(|m| m.area_rect(egui::Id::unique("phone-tool-flyout").with("area"))).expect("flyout area");
+    assert!(menu.bottom() <= brush.y, "the flyout opens above the strip");
+    let pencil = pos2(menu.center().x, menu.top() + 4.0 + FLYOUT_ROW * 1.5);
+    tap(&mut app, &ctx, 3.0, pencil);
+    assert_eq!(app.ui.tool, Tool::Pencil);
+    assert!(!flyout_open(&ctx));
+    tap(&mut app, &ctx, 4.0, strip_buttons(&ctx)[slot_position(Tool::Eraser)].center());
+    assert_eq!(app.ui.tool, Tool::Eraser);
+    tap(&mut app, &ctx, 5.0, strip_buttons(&ctx)[slot_position(Tool::Brush)].center());
+    assert_eq!(app.ui.tool, Tool::Pencil, "the slot remembers the tool last picked in it");
+}
+
+#[test]
+fn a_press_that_scrolls_the_strip_is_not_a_long_press() {
+    let mut app = app();
+    let ctx = context();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    frame(&mut app, &ctx, 0.1, vec![]);
+    let brush = strip_buttons(&ctx)[slot_position(Tool::Brush)].center();
+    frame(&mut app, &ctx, 1.0, vec![Event::PointerMoved(brush), press(brush, true)]);
+    frame(&mut app, &ctx, 1.1, vec![Event::PointerMoved(brush - vec2(40.0, 0.0))]);
+    frame(&mut app, &ctx, 1.6, vec![]);
+    assert!(!flyout_open(&ctx));
+    frame(&mut app, &ctx, 1.7, vec![press(brush - vec2(40.0, 0.0), false)]);
+    assert!(!flyout_open(&ctx));
+}
+
+#[test]
+fn panel_tabs_open_and_close_the_sheet() {
+    let mut app = app();
+    let ctx = context();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    let w = SCREEN.x / TABS.len() as f32;
+    let tab = |i: usize| pos2(w * i as f32 + w / 2.0, SCREEN.y - TAB_ROW / 2.0);
+    let index = |group: Group| TABS.iter().position(|t| t.2 == group).unwrap();
+    tap(&mut app, &ctx, 1.0, tab(index(Group::Layers)));
+    assert!(crate::panel_docking::rail_on(&app, Group::Layers));
+    assert!(crate::panel_docking::sheet_open(&app));
+    tap(&mut app, &ctx, 2.0, tab(index(Group::Color)));
+    assert!(crate::panel_docking::rail_on(&app, Group::Color) && !crate::panel_docking::rail_on(&app, Group::Layers), "one sheet at a time");
+    tap(&mut app, &ctx, 3.0, tab(index(Group::Color)));
+    assert!(!crate::panel_docking::sheet_open(&app), "the open group's tab closes the sheet");
+}
+
+#[test]
+fn colour_chips_pick_swap_and_reset_the_colours() {
+    let mut app = app();
+    let ctx = context();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    let chips = Rect::from_min_size(pos2(0.0, SCREEN.y - phone_bars_height() + 1.0), vec2(CHIPS_W, TOOL_ROW));
+    app.session.tools.foreground = [1.0, 0.0, 0.0, 1.0];
+    app.session.tools.background = [0.0, 0.0, 1.0, 1.0];
+
+    tap(&mut app, &ctx, 1.0, pos2(chips.right() - 12.0, chips.top() + 12.0));
+    assert_eq!(app.session.tools.foreground, [0.0, 0.0, 1.0, 1.0], "the arrow swaps the colours");
+    assert_eq!(app.session.tools.background, [1.0, 0.0, 0.0, 1.0]);
+
+    let c = chips.center();
+    tap(&mut app, &ctx, 2.0, pos2(c.x - 7.0, c.y - 5.0));
+    let picker = |app: &PhotocraftApp| app.ui.dialogs.last().and_then(|d| d.fields.get("__colorPicker")).and_then(|v| v.as_str()).map(str::to_owned);
+    assert_eq!(picker(&app).as_deref(), Some("foreground"));
+    app.ui.dialogs.clear();
+    tap(&mut app, &ctx, 3.0, pos2(c.x + 12.0, c.y + 12.0));
+    assert_eq!(picker(&app).as_deref(), Some("background"));
+    app.ui.dialogs.clear();
+
+    frame(&mut app, &ctx, 4.0, vec![Event::PointerMoved(c), press(c, true)]);
+    frame(&mut app, &ctx, 4.4, vec![]);
+    frame(&mut app, &ctx, 4.45, vec![press(c, false)]);
+    frame(&mut app, &ctx, 4.5, vec![]);
+    assert!(app.ui.dialogs.is_empty(), "the release that ends the hold doesn't open the picker");
+    let menu = ctx.memory(|m| m.area_rect(egui::Id::unique("phone-color-menu").with("area"))).expect("colour menu");
+    tap(&mut app, &ctx, 5.0, pos2(menu.center().x, menu.top() + 4.0 + FLYOUT_ROW * 1.5));
+    assert_eq!(app.session.tools.foreground[..3], [0.0, 0.0, 0.0], "Default Colors");
+    assert_eq!(app.session.tools.background[..3], [1.0, 1.0, 1.0]);
+    assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("phone-color-menu"))).is_none(), "picking closes the menu");
+}
+
+#[test]
+fn the_zoom_chip_fits_the_image_and_gives_way_to_the_sheet() {
+    let mut app = app();
+    let ctx = context();
+    app.run("file.new", json!({"width": 4000, "height": 3000})).unwrap();
+    app.last_canvas_rect = Rect::from_min_max(pos2(0.0, 80.0), pos2(SCREEN.x, SCREEN.y - phone_bars_height()));
+    let index = app.session.active_index().unwrap();
+    app.ui.views[index].zoom = 2.0;
+    app.ui.views[index].fit_pending = false;
+    frame(&mut app, &ctx, 0.0, vec![]);
+    frame(&mut app, &ctx, 0.1, vec![]);
+    let chip = ctx.memory(|m| m.area_rect(egui::Id::unique("phone-zoom-chip"))).expect("zoom chip");
+    assert!(app.last_canvas_rect.contains_rect(chip), "inside the canvas: {chip:?}");
+    tap(&mut app, &ctx, 1.0, chip.center());
+    // Fit waits for the canvas layout, which this test doesn't draw.
+    assert!(app.ui.views[index].fit_pending, "a tap fits the image on screen");
+
+    crate::panel_docking::rail_click(&mut app, Group::Layers);
+    frame(&mut app, &ctx, 2.0, vec![]);
+    assert!(!layer_shown(&ctx, "phone-zoom-chip"), "the sheet covers the canvas's foot");
+}
+
+#[test]
+fn status_messages_show_for_a_while_and_a_tap_dismisses_them() {
+    let mut app = app();
+    let ctx = context();
+    app.last_canvas_rect = Rect::from_min_max(pos2(0.0, 80.0), pos2(SCREEN.x, SCREEN.y - phone_bars_height()));
+    app.ui.status = "Saved".into();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    assert!(layer_shown(&ctx, "phone-message-chip"));
+    frame(&mut app, &ctx, MESSAGE_SECONDS + 0.5, vec![]);
+    assert!(!layer_shown(&ctx, "phone-message-chip"), "a message goes after a few seconds");
+
+    app.ui.status = "Couldn't save: disk full".into();
+    app.ui.status_error = true;
+    frame(&mut app, &ctx, 10.0, vec![]);
+    frame(&mut app, &ctx, 10.0 + MESSAGE_SECONDS + 0.5, vec![]);
+    assert!(layer_shown(&ctx, "phone-message-chip"), "errors stay longer");
+    let chip = ctx.memory(|m| m.area_rect(egui::Id::unique("phone-message-chip"))).expect("message chip");
+    tap(&mut app, &ctx, 15.0, chip.center());
+    frame(&mut app, &ctx, 15.2, vec![]);
+    assert!(!layer_shown(&ctx, "phone-message-chip"), "a tap dismisses it");
+}

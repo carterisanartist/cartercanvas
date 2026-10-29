@@ -36,7 +36,7 @@ pub(super) const TOOL_SECTIONS: &[&[&[Tool]]] = &[
 ];
 
 /// The tool a slot shows: the current tool if it belongs to the slot, else the last one used.
-fn slot_tool(ui: &egui::Ui, current: Tool, slot: &[Tool], key: egui::Id) -> Tool {
+pub(super) fn slot_tool(ui: &egui::Ui, current: Tool, slot: &[Tool], key: egui::Id) -> Tool {
     if slot.contains(&current) {
         ui.data_mut(|d| d.insert_temp(key, current));
         return current;

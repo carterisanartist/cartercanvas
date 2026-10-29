@@ -885,6 +885,11 @@ fn sheet_panels(app: &PhotocraftApp) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The compact layout's sheet holds a panel.
+pub(crate) fn sheet_open(app: &PhotocraftApp) -> bool {
+    app.ui.compact && !sheet_panels(app).is_empty()
+}
+
 /// The compact layout's sheet holds `panel`.
 fn in_sheet(app: &PhotocraftApp, panel: &str) -> bool {
     sheet_panels(app).iter().any(|p| p == panel)
