@@ -1,18 +1,13 @@
 //! The carterware brand: IBM Plex Sans and Plex Mono for the interface, Outfit for headings
-//! (SIL OFL 1.1; licences beside the files in `assets/fonts`), applied with the Carterware theme,
-//! and the CarterCanvas mark in the title bar (`tools/make-icons.py` draws it and the app icon).
+//! (SIL OFL 1.1, embedded from a carterware-fonts checkout: `brand-fonts.txt`, `build.rs`), applied
+//! with the Carterware theme, and the CarterCanvas mark in the title bar (`tools/make-icons.py`
+//! draws it and the app icon).
 
 use photocraft_ui_egui::theme::{UiFaces, set_ui_faces};
 
 pub const MARK_PNG: &[u8] = include_bytes!("../assets/brand/mark-128.png");
 
-pub const FACES: UiFaces = UiFaces {
-    regular: include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
-    medium: include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf"),
-    semibold: include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
-    mono: include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
-    display: Some(include_bytes!("../assets/fonts/Outfit-SemiBold.ttf")),
-};
+include!(concat!(env!("OUT_DIR"), "/brand_faces.rs"));
 
 pub const PRODUCT_NAME: &str = "CarterCanvas";
 
@@ -24,7 +19,9 @@ pub const LINKS: photocraft_ui_egui::links::BrandLinks =
 pub fn install() {
     photocraft_ui_egui::i18n::set_product_name(PRODUCT_NAME);
     photocraft_ui_egui::links::set_brand_links(LINKS);
-    set_ui_faces(FACES);
+    if let Some(faces) = BRAND_FACES {
+        set_ui_faces(faces);
+    }
     photocraft_ui_egui::brand::set_mark_png(MARK_PNG);
 }
 
@@ -41,7 +38,10 @@ mod tests {
 
     #[test]
     fn brand_faces_are_the_fonts_they_claim() {
-        let f = super::FACES;
+        let Some(f) = super::BRAND_FACES else {
+            eprintln!("skipped: built without CARTERWARE_FONTS_DIR");
+            return;
+        };
         assert!(family(f.regular).starts_with("IBM Plex Sans"));
         assert!(family(f.medium).starts_with("IBM Plex Sans"));
         assert!(family(f.semibold).starts_with("IBM Plex Sans"));
@@ -59,8 +59,7 @@ mod tests {
         assert_eq!(std::ptr::from_ref(i18n("About PhotoCraft")), std::ptr::from_ref(i18n("About PhotoCraft")), "interned once");
         let app = photocraft_ui_egui::PhotocraftApp::new(photocraft_engine::Session::new(), photocraft_ui_egui::Services::default());
         assert_eq!(photocraft_ui_egui::panels::window_title(&app), "CarterCanvas");
-        let help: Vec<String> =
-            photocraft_ui_egui::menus::menu_items(&app).into_iter().filter(|i| i.path == ["Help"] && i.id != "---").map(|i| i.id).collect();
+        let help: Vec<String> = photocraft_ui_egui::menus::menu_items(&app).into_iter().filter(|i| i.path == ["Help"] && i.id != "---").map(|i| i.id).collect();
         assert_eq!(help, ["help.website", "help.reportIssue", "help.systemInfo", "help.about"], "no PhotoCraft or ArtCraft community links");
         assert_eq!(photocraft_ui_egui::links::url_for("help.website"), Some(super::LINKS.website));
         assert_eq!(photocraft_ui_egui::links::url_for("help.discord"), None);

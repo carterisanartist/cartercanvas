@@ -93,7 +93,8 @@ impl Host {
         photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut config.wgpu_setup);
         let instance = pollster::block_on(config.wgpu_setup.new_instance());
         let surface = crate::ffi::surface_from_layer(&instance, layer)?;
-        let rs = pollster::block_on(RenderState::create(&config, &instance, Some(&surface), egui_wgpu::RendererOptions::default())).map_err(|e| e.to_string())?;
+        let rs =
+            pollster::block_on(RenderState::create(&config, &instance, Some(&surface), egui_wgpu::RendererOptions::default())).map_err(|e| e.to_string())?;
         let surface_config = surface_configuration(&surface, &rs, viewport)?;
         surface.configure(&rs.device, &surface_config);
         log::info!("wgpu adapter: {:?}, surface format {:?}", rs.adapter.get_info().name, rs.target_format);
@@ -585,10 +586,22 @@ mod tests {
         let press = egui::Event::PointerButton { pos: Pos2::new(24.0, 48.0), button: egui::PointerButton::Primary, pressed: true, modifiers: m };
         let egui::Event::PointerButton { pos, button, pressed, .. } = to_ui_points(press, 1.2) else { panic!("still a press") };
         assert!(near(pos, Pos2::new(20.0, 40.0)) && button == egui::PointerButton::Primary && pressed, "{pos:?}");
-        let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(7), phase: egui::TouchPhase::Move, pos: Pos2::new(33.0, 66.0), force: None };
+        let touch = egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(7),
+            phase: egui::TouchPhase::Move,
+            pos: Pos2::new(33.0, 66.0),
+            force: None,
+        };
         let egui::Event::Touch { pos, .. } = to_ui_points(touch, 1.1) else { panic!("still a touch") };
         assert!((pos.x - 30.0).abs() < 1e-4 && (pos.y - 60.0).abs() < 1e-4);
-        let wheel = egui::Event::MouseWheel { source: egui::MouseWheelSource::Unknown, unit: egui::MouseWheelUnit::Point, delta: vec2(12.0, -24.0), phase: egui::TouchPhase::Move, modifiers: m };
+        let wheel = egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(12.0, -24.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: m,
+        };
         let egui::Event::MouseWheel { delta, .. } = to_ui_points(wheel, 1.2) else { panic!("still a wheel") };
         assert!((delta - vec2(10.0, -20.0)).length() < 1e-4);
         // An unusable zoom leaves the event as it came; events without a position pass through.

@@ -40,5 +40,9 @@ log = { workspace = true }
 serde_json = { workspace = true }
 pollster = "0.4"
 
+[build-dependencies]
+# Checks the brand faces against their pins in brand-fonts.txt.
+sha2 = "0.10"
+
 [dev-dependencies]
 skrifa = "0.44"

@@ -1,0 +1,14 @@
+# The carterware brand faces, pinned. They are not in this repository (no font files here): they live
+# in a carterware-fonts checkout that `tools/fetch-brand-fonts.sh` fills from these sources and
+# `build.rs` embeds when CARTERWARE_FONTS_DIR names it (build-xcframework.sh finds
+# ../carterware-fonts by itself). One file per line, fields separated by " | ":
+#   role | file (relative to CARTERWARE_FONTS_DIR) | sha256 | source (pinned commit)
+# Roles: regular, medium, semibold, mono and display are embedded; licence files ship beside them.
+regular | fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf | 975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5 | https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf
+medium | fonts/ibm-plex-sans/IBMPlexSans-Medium.ttf | 331c8639d7598b2cde62a911a71db195e30cb655cd6bdf2e324a7e984955f907 | https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Medium.ttf
+semibold | fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf | a20caf8286023a6a7a85e40b1d2a4ae9fc3e3b1f9eda8f4c542dd4986af67bb1 | https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-SemiBold.ttf
+licence | fonts/ibm-plex-sans/OFL.txt | 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da | https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/LICENSE.txt
+mono | fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf | 7c6fbddca4b700be918f5f6183d9bd4464fa427fe435f0b480d77fe2bb8c5a43 | https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Regular.ttf
+licence | fonts/ibm-plex-mono/OFL.txt | 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da | https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/LICENSE.txt
+display | fonts/outfit/Outfit-SemiBold.ttf | bf2e1d2a6ec2a67952e8b36edd2b2bb9f340c0cdd10b0ad5145b4dbbc1339608 | https://raw.githubusercontent.com/Outfitio/Outfit-Fonts/902773808eb372f70fb34e8946dd1ffe604efc79/fonts/ttf/Outfit-SemiBold.ttf
+licence | fonts/outfit/OFL.txt | c676351bf8576b9aba743cd5eaa8c0e7ee0d51f805d720447b4df4ddb6a2e416 | https://raw.githubusercontent.com/Outfitio/Outfit-Fonts/902773808eb372f70fb34e8946dd1ffe604efc79/OFL.txt

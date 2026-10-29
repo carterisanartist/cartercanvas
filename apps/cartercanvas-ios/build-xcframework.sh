@@ -36,6 +36,19 @@ else
   echo "warning: building without craft-fonts: Chinese text will not render. Clone https://github.com/storytold/craft-fonts beside this repository or set CRAFT_FONTS_DIR." >&2
 fi
 
+# The carterware brand faces (IBM Plex, Outfit) are not in this repository: fetch them, pinned and
+# hash-checked, into carterware-fonts beside it (or CARTERWARE_FONTS_DIR). Release builds refuse to
+# ship without them; debug builds fall back to the bundled faces when offline.
+CARTERWARE_FONTS_DIR="${CARTERWARE_FONTS_DIR:-$ROOT/../carterware-fonts}"
+if "$HERE/tools/fetch-brand-fonts.sh" "$CARTERWARE_FONTS_DIR"; then
+  CARTERWARE_FONTS_DIR="$(cd "$CARTERWARE_FONTS_DIR" && pwd)"
+  export CARTERWARE_FONTS_DIR
+else
+  echo "warning: the carterware brand faces could not be fetched; the interface falls back to the bundled faces." >&2
+  unset CARTERWARE_FONTS_DIR
+fi
+[[ "$PROFILE" == release ]] && export CARTERWARE_FONTS_REQUIRED=1
+
 case "$PROFILE" in
   debug) CARGO_PROFILE=(); DIR=debug ;;
   release) CARGO_PROFILE=(--release); DIR=release ;;

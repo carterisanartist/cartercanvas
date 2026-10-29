@@ -958,6 +958,7 @@ dependencies = [
  "photocraft-ui-egui",
  "pollster 0.4.0",
  "serde_json",
+ "sha2",
  "skrifa",
 ]
 

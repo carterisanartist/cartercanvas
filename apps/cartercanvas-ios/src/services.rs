@@ -92,7 +92,12 @@ const ENCODE_SHARE: f32 = 0.85;
 
 /// A save on a worker thread: encode, then write crash-safely. Cancelling while encoding leaves
 /// the target untouched; once writing starts the save can't be cancelled.
-fn save_file(doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings, ctl: &photocraft_ui_egui::jobs_ui::SaveCtl) -> Result<Vec<String>, String> {
+fn save_file(
+    doc: &Document,
+    path: &str,
+    settings: &photocraft_ui_egui::ExportSettings,
+    ctl: &photocraft_ui_egui::jobs_ui::SaveCtl,
+) -> Result<Vec<String>, String> {
     ctl.progress(0.0, "Encoding");
     let opts = settings.io_options();
     let cancelled = || ctl.check().is_err();
@@ -118,10 +123,9 @@ fn same_file(a: &str, b: &str) -> bool {
 /// The JSON the host receives with a file dialog request, and the dialog kind.
 pub fn dialog_request(request: &FileDialogRequest, documents: &Path) -> (DialogKind, String) {
     match request {
-        FileDialogRequest::Open { multiple, initial_dir, extensions } => (
-            if *multiple { DialogKind::OpenMany } else { DialogKind::OpenOne },
-            json!({ "extensions": extensions, "initialDir": initial_dir }).to_string(),
-        ),
+        FileDialogRequest::Open { multiple, initial_dir, extensions } => {
+            (if *multiple { DialogKind::OpenMany } else { DialogKind::OpenOne }, json!({ "extensions": extensions, "initialDir": initial_dir }).to_string())
+        }
         FileDialogRequest::Folder { initial_dir } => (DialogKind::Folder, json!({ "initialDir": initial_dir }).to_string()),
         FileDialogRequest::Save { suggested } => {
             let path = Path::new(suggested);
@@ -239,9 +243,7 @@ pub fn ios(callbacks: &Callbacks, dirs: &Dirs, dialogs: &PendingDialogs, inbox: 
             photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &EncodeOptions::default()).map_err(|e| e.to_string())
         })),
         open_url: Some(Box::new(move |url: &str| url_cb.open_url(url))),
-        share: Some(Box::new(move |path: &str| {
-            if share_cb.share_file(path) { Ok(()) } else { Err("this build has no share sheet".into()) }
-        })),
+        share: Some(Box::new(move |path: &str| if share_cb.share_file(path) { Ok(()) } else { Err("this build has no share sheet".into()) })),
         system_quits: true,
         beep: Some(haptic_beep),
         clipboard_set_image: Some(Box::new(move |w: u32, h: u32, px: &[u8]| set_cb.clipboard_set_image(w, h, px))),
@@ -278,7 +280,10 @@ mod tests {
     fn answers_map_to_the_dialog_kind() {
         assert_eq!(dialog_answer(DialogKind::Save, Some(vec!["/a/b.psd".into()])), Some(FileDialogAnswer::SaveTo("/a/b.psd".into())));
         assert_eq!(dialog_answer(DialogKind::Folder, Some(vec!["/a".into()])), Some(FileDialogAnswer::FolderTo("/a".into())));
-        assert_eq!(dialog_answer(DialogKind::OpenMany, Some(vec!["/x.png".into(), "/y.png".into()])), Some(FileDialogAnswer::Paths(vec!["/x.png".into(), "/y.png".into()])));
+        assert_eq!(
+            dialog_answer(DialogKind::OpenMany, Some(vec!["/x.png".into(), "/y.png".into()])),
+            Some(FileDialogAnswer::Paths(vec!["/x.png".into(), "/y.png".into()]))
+        );
         assert_eq!(dialog_answer(DialogKind::OpenOne, Some(Vec::new())), None);
         assert_eq!(dialog_answer(DialogKind::OpenOne, None), None);
     }
