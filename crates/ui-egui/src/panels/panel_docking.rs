@@ -861,11 +861,11 @@ fn without_properties_card(mut layout: Layout<String>) -> Layout<String> {
     layout
 }
 
-/// The compact layout's sheet in the dock area `area`: its full width, over the bottom half
-/// (at least 200 points tall, at most 480).
+/// The compact layout's sheet in the dock area `area`: its full width, over a little more than
+/// the bottom half, room for an adjustment's Properties (at least 200 points tall, at most 520).
 fn sheet_rect(area: egui::Rect) -> [f32; 4] {
     const MARGIN: f32 = 6.0;
-    let height = (area.height() * 0.48).clamp(200.0_f32.min(area.height() - 2.0 * MARGIN), 480.0).max(0.0);
+    let height = (area.height() * 0.55).clamp(200.0_f32.min(area.height() - 2.0 * MARGIN), 520.0).max(0.0);
     [area.left() + MARGIN, area.bottom() - MARGIN - height, (area.width() - 2.0 * MARGIN).max(0.0), height]
 }
 
@@ -900,6 +900,24 @@ fn sheet_panels(app: &PhotocraftApp) -> Vec<String> {
 }
 
 /// The compact layout's sheet holds a panel.
+/// The top of the compact layout's sheet in screen points while it is open: the highest of its
+/// windows inside the app's viewport (a minimized one shows only its title bar and is left out).
+pub(crate) fn sheet_top(app: &PhotocraftApp) -> Option<f32> {
+    if !app.ui.compact {
+        return None;
+    }
+    app.ui
+        .docking
+        .as_ref()?
+        .layout
+        .floating
+        .iter()
+        .filter(|window| window.id != PROPERTIES_WINDOW && !window.minimized && window.native.is_none())
+        .map(|window| window.rect[1])
+        .filter(|top| top.is_finite())
+        .min_by(f32::total_cmp)
+}
+
 pub(crate) fn sheet_open(app: &PhotocraftApp) -> bool {
     app.ui.compact && !sheet_panels(app).is_empty()
 }

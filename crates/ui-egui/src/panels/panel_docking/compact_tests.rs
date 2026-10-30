@@ -152,7 +152,7 @@ fn the_sheet_spans_the_dock_area_bottom() {
     let [x, y, width, height] = sheet_rect(area);
     assert_eq!((x, width), (46.0, 348.0));
     assert_eq!(y + height, 894.0);
-    assert!((200.0..=480.0).contains(&height));
+    assert_eq!(height, 440.0, "55% of the 800 point area");
     // A short area still fits the sheet inside it.
     let short = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 150.0));
     let [_, y, _, height] = sheet_rect(short);

@@ -236,3 +236,31 @@ fn status_messages_show_for_a_while_and_a_tap_dismisses_them() {
     frame(&mut app, &ctx, 15.2, vec![]);
     assert!(!layer_shown(&ctx, "phone-message-chip"), "a tap dismisses it");
 }
+
+#[test]
+fn the_sheet_lifts_the_image_above_it_and_closing_it_puts_it_back() {
+    let mut s = photocraft_engine::Session::new();
+    s.execute("file.new", serde_json::json!({"width": 400, "height": 300})).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(440.0, 900.0)).with_max_steps(64).build_eframe(|cc| {
+        PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        let mut app = PhotocraftApp::new(s, crate::Services::default());
+        app.set_compact(true);
+        app.ui.touch = true;
+        app
+    });
+    h.run_steps(6);
+    assert!(phone(h.state()));
+    let before = h.state().ui.views[0].center;
+    assert_eq!(h.state().ui.views[0].sheet_lift, 0.0);
+    crate::panel_docking::rail_click(h.state_mut(), Group::Layers);
+    h.run_steps(6);
+    let top = crate::panel_docking::sheet_top(h.state()).unwrap();
+    let view = h.state().ui.views[0].clone();
+    assert!(view.sheet_lift > 50.0, "the sheet at {top} covers the canvas bottom: {}", view.sheet_lift);
+    assert!(view.center[1] > before[1], "the image moved up on screen: {before:?} → {:?}", view.center);
+    crate::panel_docking::rail_click(h.state_mut(), Group::Layers);
+    h.run_steps(6);
+    let view = h.state().ui.views[0].clone();
+    assert_eq!(view.sheet_lift, 0.0);
+    assert!((view.center[0] - before[0]).abs() < 1e-3 && (view.center[1] - before[1]).abs() < 1e-3, "{before:?} → {:?}", view.center);
+}

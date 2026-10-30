@@ -142,6 +142,10 @@ pub struct View {
     pub(crate) display_camera: Option<(f32, [f32; 2])>,
     #[serde(skip)]
     pub(crate) zoom_transition: Option<ZoomTransition>,
+    /// Screen points the camera has moved the image up to keep it above the phone layout's
+    /// panel sheet (`canvas::sheet_lift`); taken back out when the sheet closes.
+    #[serde(skip)]
+    pub(crate) sheet_lift: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,6 +181,7 @@ impl Default for View {
             zoom_anchor: None,
             display_camera: None,
             zoom_transition: None,
+            sheet_lift: 0.0,
         }
     }
 }

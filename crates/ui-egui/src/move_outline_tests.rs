@@ -49,6 +49,7 @@ fn app() -> (PhotocraftApp, LayerId, LayerId) {
         zoom_anchor: None,
         display_camera: None,
         zoom_transition: None,
+        sheet_lift: 0.0,
     }];
     (app, ids[0], ids[1])
 }

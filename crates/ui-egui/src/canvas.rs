@@ -42,6 +42,7 @@ pub mod rulers;
 pub mod scrollbars;
 pub mod select_mask_view;
 mod selection;
+mod sheet_lift;
 pub mod snap_ui;
 mod start_screen;
 mod strokes;
@@ -1717,8 +1718,9 @@ fn layer_picker_eyedropper(app: &mut PhotocraftApp, ui: &egui::Ui, ctx: &egui::C
 }
 
 /// Per-frame reconciliation of the camera with its document: resize re-centre, pending fit/fill,
-/// and the overscroll clamp. Returns the pixel aspect the view is drawn with.
-fn sync_view_to_document(app: &PhotocraftApp, ctx: &egui::Context, view: &mut View, doc: &Document, rect: Rect, ppp: f32) -> f32 {
+/// and the overscroll clamp. A fit leaves out the `covered` points at the bottom of `rect` (the
+/// phone layout's sheet). Returns the pixel aspect the view is drawn with.
+fn sync_view_to_document(app: &PhotocraftApp, ctx: &egui::Context, view: &mut View, doc: &Document, rect: Rect, ppp: f32, covered: f32) -> f32 {
     let size = [doc.size.width, doc.size.height];
     if view.doc_size != size {
         // Like Photoshop: keep the zoom level, re-centre the resized document.
@@ -1730,7 +1732,8 @@ fn sync_view_to_document(app: &PhotocraftApp, ctx: &egui::Context, view: &mut Vi
     // View › Pixel Aspect Ratio Correction: document pixels are shown this much wider.
     let aspect = app.ui.view.display_aspect();
     if view.fit_pending && rect.width() > 50.0 {
-        fit_view(view, doc, rect.size(), ppp, aspect);
+        let shown = vec2(rect.width(), (rect.height() - covered.max(0.0)).max(rect.height().min(100.0)));
+        fit_view(view, doc, shown, ppp, aspect);
     }
     if view.fill_pending && rect.width() > 50.0 {
         fill_view(view, doc, rect.size(), ppp, aspect);
@@ -1799,8 +1802,14 @@ pub fn canvas_view(app: &mut PhotocraftApp, ui: &mut egui::Ui, idx: usize, rect:
     }
     let doc = app.session.documents()[idx].doc.clone();
     let size = [doc.size.width, doc.size.height];
-    let aspect = sync_view_to_document(app, &ctx, &mut view, &doc, rect, ppp);
+    let lift = if primary { sheet_lift::wanted(app, rect) } else { 0.0 };
+    let fitting = view.fit_pending && rect.width() > 50.0;
+    let aspect = sync_view_to_document(app, &ctx, &mut view, &doc, rect, ppp, 2.0 * lift);
     let flip = app.ui.view.flip_horizontal;
+    if primary {
+        let lift_xf = ViewXform { rect, zoom: view.zoom / ppp, center: view.center, flip, rotation: view.rotation, aspect };
+        sheet_lift::apply(&mut view, lift_xf, ppp, lift, fitting);
+    }
     // Document rendering follows the target; only shader uniforms and overlay geometry ease.
     let target_xf = ViewXform { rect, zoom: view.zoom / ppp, center: view.center, flip, rotation: view.rotation, aspect };
     let render_zoom = view.zoom;
