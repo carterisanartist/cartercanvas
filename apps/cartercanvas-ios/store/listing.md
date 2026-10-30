@@ -27,12 +27,13 @@ Macs as "Designed for iPad"). Length limits are App Store Connect's.
 | Content rights | Contains no third-party content |
 | Age rating | 4+ (every questionnaire answer "None" / "No") |
 | Copyright | 2026 CarterWare |
-| Support URL | https://tweaks.carterware.net |
-| Marketing URL | https://carterware.net |
+| Support URL | https://carterware.net/products/cartercanvas |
+| Marketing URL | https://carterware.net/apps |
 | Privacy policy URL | https://carterware.net/cartercanvas/privacy |
 
-The policy page is `store/privacy.html` (self-contained, no site assets; `store/privacy.md` is the
-same text). It must be live at that URL before the app is submitted for review.
+The policy (`store/privacy.md`) is live at that URL, and the support and marketing pages are on
+carterware.net too. Their source is the site on the server: `/opt/carterware-web/src/web`, files
+`src/app/cartercanvas/privacy/page.tsx` and `content/products/cartercanvas.mdx`; `./deploy.sh` publishes.
 
 ## App privacy
 

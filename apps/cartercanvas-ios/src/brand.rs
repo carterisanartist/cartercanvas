@@ -12,7 +12,7 @@ include!(concat!(env!("OUT_DIR"), "/brand_faces.rs"));
 pub const PRODUCT_NAME: &str = "CarterCanvas";
 
 pub const LINKS: photocraft_ui_egui::links::BrandLinks =
-    photocraft_ui_egui::links::BrandLinks { website: "https://carterware.net", support: "https://tweaks.carterware.net" };
+    photocraft_ui_egui::links::BrandLinks { website: "https://carterware.net", support: "https://carterware.net/products/cartercanvas" };
 
 /// Register the product name, brand faces and mark; call before the egui context's fonts are
 /// installed.
@@ -73,5 +73,11 @@ mod tests {
         let px = |x: usize, y: usize| &img.data()[(y * 128 + x) * 4..][..4];
         assert_eq!(px(0, 0)[3], 0, "rounded corner");
         assert_eq!(px(12, 64), &[228, 0, 43, 255], "full-bleed #E4002B");
+    }
+
+    #[test]
+    fn help_links_go_to_the_product_page_on_carterware_net() {
+        assert_eq!(super::LINKS.website, "https://carterware.net");
+        assert_eq!(super::LINKS.support, "https://carterware.net/products/cartercanvas");
     }
 }
