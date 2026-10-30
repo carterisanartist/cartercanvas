@@ -1,6 +1,6 @@
 # CarterCanvas privacy policy
 
-Last updated October 29, 2026.
+Last updated October 30, 2026. Published at https://carterware.net/cartercanvas/privacy.
 
 CarterCanvas is a photo and image editor by CarterWare. It works entirely on your device.
 
@@ -31,5 +31,5 @@ CarterCanvas collects no data from anyone, including children.
 
 ## Changes and contact
 
-If this policy changes, the new version will be posted at the same address with a new date.
+If this policy changes, the new version will be posted at this address with a new date.
 Questions: [Carter@carterware.net](mailto:Carter@carterware.net).
