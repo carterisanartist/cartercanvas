@@ -567,11 +567,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if app.ui.compact {
         fit_sheet(app, ui.max_rect());
     }
-    let layout = match &app.ui.docking {
-        Some(workspace) => workspace.layout.clone(),
-        None => legacy(app),
-    };
-    let layout = if app.ui.compact { compact_presented(layout) } else { layout };
+    let layout = shown_layout(app);
     let collapsed = collapsed_members(app, &layout);
     let layout = presented(layout, &collapsed);
     let fillers = fillers(&layout);
@@ -845,6 +841,24 @@ fn presented(mut layout: Layout<String>, collapsed: &std::collections::HashSet<S
 fn compact_presented(layout: Layout<String>) -> Layout<String> {
     let floating = layout.floating.into_iter().filter(|window| window.id != PROPERTIES_WINDOW).collect();
     Layout { root: Some(Node::Tabs { panels: vec![CANVAS.to_owned()], active: 0 }), floating }
+}
+
+/// The workspace's layout as it is shown: the compact layout's presentation, and no Properties
+/// card while no document is open.
+fn shown_layout(app: &PhotocraftApp) -> Layout<String> {
+    let layout = match &app.ui.docking {
+        Some(workspace) => workspace.layout.clone(),
+        None => legacy(app),
+    };
+    let layout = if app.ui.compact { compact_presented(layout) } else { layout };
+    if app.session.documents().is_empty() { without_properties_card(layout) } else { layout }
+}
+
+/// `layout` without the floating Properties card. With no document open it has no properties to
+/// show and would only cover the Home Screen; the workspace keeps it for the next document.
+fn without_properties_card(mut layout: Layout<String>) -> Layout<String> {
+    layout.floating.retain(|window| window.id != PROPERTIES_WINDOW);
+    layout
 }
 
 /// The compact layout's sheet in the dock area `area`: its full width, over the bottom half

@@ -111,6 +111,21 @@ fn compact_layout_keeps_the_properties_card_off_the_canvas() {
     assert!(sheet(&app).is_empty());
 }
 
+/// With no document open the floating Properties card has nothing to show and would cover the
+/// Home Screen's buttons, so it is left out until a document opens; the workspace keeps it.
+#[test]
+fn the_properties_card_waits_for_a_document() {
+    let mut app = app();
+    app.ui.theme = crate::theme::ThemeKind::Carterware;
+    let card = |layout: &Layout<String>| layout.floating.iter().any(|window| window.id == PROPERTIES_WINDOW);
+    assert!(card(&legacy(&app)), "the workspace has the card");
+    assert!(!card(&shown_layout(&app)), "no card over the Home Screen");
+    app.run("file.new", json!({"width": 200, "height": 150})).unwrap();
+    assert!(card(&shown_layout(&app)), "the card is back with a document");
+    app.run("file.close", json!({"save": false})).unwrap();
+    assert!(!card(&shown_layout(&app)));
+}
+
 /// On a tablet the touch layout docks Properties with the other groups instead of floating the
 /// card over the canvas; without touch the card floats again.
 #[test]
