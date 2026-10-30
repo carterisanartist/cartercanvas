@@ -73,16 +73,27 @@ HEADERS="$(mktemp -d)"
 trap 'rm -rf "$HEADERS"' EXIT
 cp "$HERE/include/cartercanvas.h" "$HERE/include/module.modulemap" "$HEADERS/"
 
-args=()
-for t in "${targets[@]}"; do
+# Package the slices just built plus any other slice already built for this profile: Xcode checks
+# that the framework has the destination's library before this script runs, so a framework with
+# only the Simulator slice fails the next device build or archive (and the reverse).
+pack=()
+for t in aarch64-apple-ios aarch64-apple-ios-sim; do
   lib="$TARGET_DIR/$t/$DIR/libcartercanvas_ios.a"
-  [[ -f "$lib" ]] || { echo "missing $lib" >&2; exit 1; }
-  args+=(-library "$lib" -headers "$HEADERS")
+  if [[ " ${targets[*]} " == *" $t "* ]]; then
+    [[ -f "$lib" ]] || { echo "missing $lib" >&2; exit 1; }
+    pack+=("$t")
+  elif [[ -f "$lib" ]]; then
+    pack+=("$t")
+  fi
+done
+args=()
+for t in "${pack[@]}"; do
+  args+=(-library "$TARGET_DIR/$t/$DIR/libcartercanvas_ios.a" -headers "$HEADERS")
 done
 
 # Only replace the framework when a library changed, so Xcode doesn't relink for nothing.
 STAMP="$HERE/xcode/Frameworks/.engine-stamp"
-new_stamp="$(for t in "${targets[@]}"; do lib="$TARGET_DIR/$t/$DIR/libcartercanvas_ios.a"; echo "$lib $(stat -f '%m %z' "$lib")"; done; shasum "$HERE/include/"* | cut -d' ' -f1)"
+new_stamp="$(for t in "${pack[@]}"; do lib="$TARGET_DIR/$t/$DIR/libcartercanvas_ios.a"; echo "$lib $(stat -f '%m %z' "$lib")"; done; shasum "$HERE/include/"* | cut -d' ' -f1)"
 if [[ -d "$OUT" && -f "$STAMP" && "$(cat "$STAMP")" == "$new_stamp" ]]; then
   echo "› $OUT is up to date"
   exit 0

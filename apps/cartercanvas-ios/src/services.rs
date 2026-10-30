@@ -276,6 +276,31 @@ mod tests {
         assert_eq!(v["folder"], docs.to_string_lossy().as_ref());
     }
 
+    /// App Store builds update through the App Store only (review guideline 2.5.2), and the
+    /// privacy manifest declares no network use: the app never checks for updates itself.
+    #[test]
+    fn the_ios_app_never_checks_for_updates() {
+        let root = std::env::temp_dir().join(format!("cc-services-{}", std::process::id()));
+        let dirs = Dirs { config: root.join("config"), documents: root.join("documents") };
+        let callbacks = crate::callbacks::Callbacks::new(crate::callbacks::CcHostCallbacks {
+            user_data: std::ptr::null_mut(),
+            file_dialog: None,
+            open_url: None,
+            clipboard_set_image: None,
+            clipboard_get_image: None,
+            clipboard_set_text: None,
+            set_keyboard: None,
+            haptic: None,
+            share_file: None,
+            request_paste: None,
+        });
+        let services = ios(&callbacks, &dirs, &PendingDialogs::default(), &OsInbox::default());
+        assert!(services.check_updates.is_none());
+        let app = photocraft_ui_egui::PhotocraftApp::new(photocraft_engine::Session::new(), services);
+        assert!(app.session.updates.check.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn answers_map_to_the_dialog_kind() {
         assert_eq!(dialog_answer(DialogKind::Save, Some(vec!["/a/b.psd".into()])), Some(FileDialogAnswer::SaveTo("/a/b.psd".into())));
