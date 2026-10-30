@@ -94,4 +94,13 @@ final class TouchInputTests: XCTestCase {
         point(0.0286, 0.514).tap()
         try eventually("the Eraser tool") { (try self.control.call("ui.inspect")["tool"] as? String) == "Eraser" }
     }
+
+    /// On a phone a tap on the tool strip along the bottom picks a tool. The strip (x 59…440 pt
+    /// on the iPhone 17 Pro Max, its row centred at y 845) centres the current tool, the Brush,
+    /// so the Clone Stamp is the next button: 44 pt wide plus 2 pt spacing to its right.
+    func testTapOnToolStripPicksATool() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the tool strip is the phone layout's") }
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 249.5 + 46, dy: 845)).tap()
+        try eventually("the Clone Stamp tool") { (try self.control.call("ui.inspect")["tool"] as? String) == "CloneStamp" }
+    }
 }

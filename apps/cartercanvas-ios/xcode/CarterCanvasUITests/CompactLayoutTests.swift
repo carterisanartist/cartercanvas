@@ -1,8 +1,8 @@
 import XCTest
 
 /// The phone layout through real touches: the canvas alone across the screen, panels opened one
-/// at a time as a sheet from the rail, and the menus behind one title. Checked through the
-/// control channel. Positions are the iPhone 17 Pro Max's (440 × 956 pt).
+/// at a time as a sheet from the tabs along the bottom, and the menus behind one title. Checked
+/// through the control channel. Positions are the iPhone 17 Pro Max's (440 × 956 pt).
 final class CompactLayoutTests: XCTestCase {
     private static let port: UInt16 = 47612
     private static let token = "cc" + String(repeating: "2", count: 62)
@@ -55,25 +55,26 @@ final class CompactLayoutTests: XCTestCase {
         XCTFail("timed out waiting for \(what); the sheet held \((try? sheet()) ?? [])")
     }
 
-    // The rail's buttons at the right edge, top to bottom.
-    private let railX: CGFloat = 414
-    private let colorY: CGFloat = 262
-    private let layersY: CGFloat = 302
+    // The panel tabs along the bottom: six across the 440 pt width, in the 50 pt row above the
+    // 34 pt home indicator inset.
+    private let tabY: CGFloat = 897
+    private let layersX: CGFloat = 37
+    private let colorX: CGFloat = 183
 
     func testLayoutFollowsTheWidth() throws {
         XCTAssertEqual(try inspect()["compact"] as? Bool, isPhone, "phones in portrait use the compact layout, iPads the dock")
     }
 
-    func testRailOpensOnePanelAtATimeAsASheet() throws {
-        guard isPhone else { throw XCTSkip("the rail positions are the phone layout's") }
-        at(railX, layersY).tap()
+    func testPanelTabsOpenOnePanelAtATimeAsASheet() throws {
+        guard isPhone else { throw XCTSkip("the panel tabs are the phone layout's") }
+        at(layersX, tabY).tap()
         try eventually("the Layers sheet") { try sheet().contains("layers") }
-        at(railX, colorY).tap()
+        at(colorX, tabY).tap()
         try eventually("the Color group replacing Layers in the sheet") {
             let tabs = try sheet()
             return ["color", "swatches"].allSatisfy(tabs.contains) && !tabs.contains("layers")
         }
-        at(railX, colorY).tap()
+        at(colorX, tabY).tap()
         try eventually("the sheet to close") { try sheet().isEmpty }
     }
 

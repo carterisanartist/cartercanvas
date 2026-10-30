@@ -98,6 +98,17 @@ fn save_file(
     settings: &photocraft_ui_egui::ExportSettings,
     ctl: &photocraft_ui_egui::jobs_ui::SaveCtl,
 ) -> Result<Vec<String>, String> {
+    save_through(doc, path, settings, ctl, |path, bytes, progress| write_atomic_progress(Path::new(path), bytes, progress))
+}
+
+/// Encodes `doc` for `path` and hands the bytes to `write` (with its share of the progress).
+fn save_through(
+    doc: &Document,
+    path: &str,
+    settings: &photocraft_ui_egui::ExportSettings,
+    ctl: &photocraft_ui_egui::jobs_ui::SaveCtl,
+    write: impl Fn(&str, &[u8], &dyn Fn(f32)) -> Result<(), String>,
+) -> Result<Vec<String>, String> {
     ctl.progress(0.0, "Encoding");
     let opts = settings.io_options();
     let cancelled = || ctl.check().is_err();
@@ -106,9 +117,43 @@ fn save_file(
     let r = photocraft_io::export_with(doc, path, &opts, &interrupt).map_err(|e| e.to_string())?;
     ctl.commit()?;
     ctl.progress(ENCODE_SHARE, "Writing");
-    write_atomic_progress(Path::new(path), &r.bytes, &|f| ctl.progress(ENCODE_SHARE + (0.99 - ENCODE_SHARE) * f, ""))?;
+    write(path, &r.bytes, &|f| ctl.progress(ENCODE_SHARE + (0.99 - ENCODE_SHARE) * f, ""))?;
     ctl.progress(1.0, "");
     Ok(r.warnings)
+}
+
+/// Gives the control channel (`app.open`, `app.save`, file-taking commands) file access below the
+/// app's Documents folder, which the Files app shows. Only the developer control server asks for
+/// it; without it those requests fail closed.
+pub fn with_automation(mut services: Services, documents: &Path) -> Services {
+    let workspace = match photocraft_automation::AuthorizedWorkspace::new(Some(documents), Some(documents)) {
+        Ok(workspace) => workspace,
+        Err(error) => {
+            log::error!("automation file access off: {error}");
+            return services;
+        }
+    };
+    let file_name = |path: &str| Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path).to_string();
+    let read = workspace.clone();
+    services.automation_read = Some(Box::new(move |path: &str| {
+        let bytes = read.read(path).map_err(|error| error.to_string())?;
+        Ok((file_name(path), bytes))
+    }));
+    let write = workspace.clone();
+    services.automation_write = Some(Box::new(move |path: &str, bytes: &[u8]| write.write(path, bytes).map_err(|error| error.to_string())));
+    let open = workspace.clone();
+    services.automation_open_pcraft = Some(Box::new(move |path: &str| {
+        let opened = open.open_pcraft(path).map_err(|error| error.to_string())?;
+        Ok(opened.map(|doc| (file_name(path), doc)))
+    }));
+    services.automation_save = Some(Arc::new(move |doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings, ctl: &photocraft_ui_egui::jobs_ui::SaveCtl| {
+        save_through(doc, path, settings, ctl, |path, bytes, _| workspace.write(path, bytes).map_err(|error| error.to_string()))
+    }));
+    services.automation_authorize = Some(photocraft_automation::workspace::authorize_desktop_engine_step);
+    services.automation_command = Some(Box::new(|id: &str, params: &serde_json::Value| {
+        photocraft_automation::workspace::authorize_desktop_engine_command(id, params).map_err(|error| error.to_string())
+    }));
+    services
 }
 
 /// Whether `a` and `b` reach the same file (same device and inode).
@@ -296,8 +341,38 @@ mod tests {
         });
         let services = ios(&callbacks, &dirs, &PendingDialogs::default(), &OsInbox::default());
         assert!(services.check_updates.is_none());
+        assert!(services.automation_read.is_none() && services.automation_write.is_none(), "file access only with the control server");
         let app = photocraft_ui_egui::PhotocraftApp::new(photocraft_engine::Session::new(), services);
         assert!(app.session.updates.check.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn control_file_access_stays_in_documents() {
+        let root = std::env::temp_dir().join(format!("cc-automation-{}", std::process::id()));
+        let documents = root.join("Documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::write(documents.join("art.png"), b"png bytes").unwrap();
+        std::fs::write(root.join("secret.txt"), b"secret").unwrap();
+        let mut services = with_automation(Services::default(), &documents);
+
+        let read = services.automation_read.as_mut().unwrap();
+        assert_eq!(read("art.png").unwrap(), ("art.png".to_string(), b"png bytes".to_vec()));
+        let absolute = documents.join("art.png");
+        assert_eq!(read(absolute.to_str().unwrap()).unwrap().1, b"png bytes", "an absolute path inside Documents");
+        assert!(read("../secret.txt").is_err());
+        assert!(read(root.join("secret.txt").to_str().unwrap()).is_err(), "nothing outside Documents");
+
+        let write = services.automation_write.as_mut().unwrap();
+        write("out.bin", b"x").unwrap();
+        assert_eq!(std::fs::read(documents.join("out.bin")).unwrap(), b"x");
+        assert!(write("../escape.bin", b"x").is_err());
+        assert!(!root.join("escape.bin").exists());
+
+        let authorize = services.automation_command.as_ref().unwrap();
+        assert!(authorize("file.new", &json!({"width": 10, "height": 10})).is_ok());
+        assert!(authorize("file.place", &json!({"path": "/etc/hosts"})).is_err(), "file paths go through app.open, not commands");
+        assert!(services.automation_authorize.is_some(), "actions check every nested step");
         let _ = std::fs::remove_dir_all(root);
     }
 

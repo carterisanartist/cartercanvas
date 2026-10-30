@@ -114,6 +114,7 @@ impl Host {
         let dialogs = PendingDialogs::default();
         let inbox = OsInbox::default();
         let services = services::ios(&callbacks, &dirs, &dialogs, &inbox);
+        let services = if control.is_some() { services::with_automation(services, &dirs.documents) } else { services };
         PhotocraftApp::install_type_reset_hooks(&ctx);
         crate::brand::install();
         photocraft_ui_egui::theme::set_auto_zoom(touch_zoom(viewport.size_points()));
