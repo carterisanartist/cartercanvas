@@ -351,7 +351,8 @@ fn floating_selection_does_not_snap_to_its_own_starting_outline_or_preview_at_ze
 #[test]
 fn drag_frames_hint_the_surfaces_that_moved() {
     use photocraft_doc::{Layer, LayerMask};
-    let mut doc = photocraft_doc::Document::new("hints", photocraft_geom::Size::new(64, 64), photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U8);
+    let mut doc =
+        photocraft_doc::Document::new("hints", photocraft_geom::Size::new(64, 64), photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U8);
     let mut l = Layer::raster("pixels", doc.pixel_format());
     l.surface_mut().unwrap().fill_rect(Rect::new(4, 4, 40, 40), &[1.0, 0.0, 0.0, 1.0]);
     let mut m = LayerMask::reveal_all();
@@ -365,7 +366,9 @@ fn drag_frames_hint_the_surfaces_that_moved() {
     assert_eq!(hints.len(), 2, "pixels and mask");
     let layer = |d: &photocraft_doc::Document| d.layer(id).unwrap().clone();
     let (a, b) = (layer(&was), layer(&now));
-    for (h, (from, to)) in hints.iter().zip([(a.surface().unwrap(), b.surface().unwrap()), (&a.mask.as_ref().unwrap().surface, &b.mask.as_ref().unwrap().surface)]) {
+    for (h, (from, to)) in
+        hints.iter().zip([(a.surface().unwrap(), b.surface().unwrap()), (&a.mask.as_ref().unwrap().surface, &b.mask.as_ref().unwrap().surface)])
+    {
         assert_eq!((h.layer, h.dx, h.dy), (id, 4, 0));
         assert!(h.from.tiles().zip(from.tiles()).all(|((_, x), (_, y))| std::sync::Arc::ptr_eq(x, y)), "from is the shown surface itself");
         assert!(h.to.tiles().zip(to.tiles()).all(|((_, x), (_, y))| std::sync::Arc::ptr_eq(x, y)));

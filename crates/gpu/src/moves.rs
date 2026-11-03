@@ -59,8 +59,7 @@ impl Compositor {
             if hint.dx == 0 && hint.dy == 0 {
                 continue;
             }
-            let keys: Vec<ResKey> =
-                self.residents.iter().filter(|(k, r)| k.0 == hint.layer && r.doc == doc && holds(r, &hint.from)).map(|(k, _)| *k).collect();
+            let keys: Vec<ResKey> = self.residents.iter().filter(|(k, r)| k.0 == hint.layer && r.doc == doc && holds(r, &hint.from)).map(|(k, _)| *k).collect();
             let olds: Vec<(Role, Resident)> = keys.into_iter().filter_map(|k| Some((k.1, self.residents.remove(&k)?))).collect();
             if !olds.is_empty() {
                 self.moving.push(Moving { hint, olds });
@@ -71,7 +70,14 @@ impl Compositor {
     /// A new page `r` for `key` showing `surface`: when a hint says `surface` is a moved one whose
     /// old pages this render holds, copy their texels across shifted and mark the tiles the copies
     /// fill completely as current. Returns those tiles (the caller uploads only the others).
-    pub(crate) fn shift_in(&mut self, encoder: &mut wgpu::CommandEncoder, key: ResKey, surface: &Surface, r: &mut Resident, stats: &mut Stats) -> Vec<TileCoord> {
+    pub(crate) fn shift_in(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        key: ResKey,
+        surface: &Surface,
+        r: &mut Resident,
+        stats: &mut Stats,
+    ) -> Vec<TileCoord> {
         let region = r.region;
         let Some(m) = self.moving.iter().find(|m| m.hint.layer == key.0 && region.tiles().all(|c| same(surface.tile(c), m.hint.to.tile(c)))) else {
             return Vec::new();
@@ -84,15 +90,28 @@ impl Compositor {
             if !compatible || k.is_empty() {
                 continue;
             }
-            let (Some(sx), Some(sy)) = (k.x0.checked_sub(dx).and_then(|x| x.checked_sub(old.region.x0)), k.y0.checked_sub(dy).and_then(|y| y.checked_sub(old.region.y0))) else {
+            let (Some(sx), Some(sy)) =
+                (k.x0.checked_sub(dx).and_then(|x| x.checked_sub(old.region.x0)), k.y0.checked_sub(dy).and_then(|y| y.checked_sub(old.region.y0)))
+            else {
                 continue;
             };
-            let (Ok(sx), Ok(sy), Ok(tx), Ok(ty)) = (u32::try_from(sx), u32::try_from(sy), u32::try_from(k.x0 - region.x0), u32::try_from(k.y0 - region.y0)) else {
+            let (Ok(sx), Ok(sy), Ok(tx), Ok(ty)) = (u32::try_from(sx), u32::try_from(sy), u32::try_from(k.x0 - region.x0), u32::try_from(k.y0 - region.y0))
+            else {
                 continue;
             };
             encoder.copy_texture_to_texture(
-                wgpu::TexelCopyTextureInfo { texture: &old.texture, mip_level: 0, origin: wgpu::Origin3d { x: sx, y: sy, z: 0 }, aspect: wgpu::TextureAspect::All },
-                wgpu::TexelCopyTextureInfo { texture: &r.texture, mip_level: 0, origin: wgpu::Origin3d { x: tx, y: ty, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &old.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: sx, y: sy, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture: &r.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: tx, y: ty, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
                 wgpu::Extent3d { width: k.width(), height: k.height(), depth_or_array_layers: 1 },
             );
             self.recorded += 1;
