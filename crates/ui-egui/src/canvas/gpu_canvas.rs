@@ -571,6 +571,15 @@ impl GpuCanvas {
         self.upload_rect(doc, [r.x0 as u32, r.y0 as u32], [r.width(), r.height()], &texels(format, &buf.px))
     }
 
+    /// The next composite shows these layer surfaces moved by whole pixels (a Move drag): the
+    /// compositor shifts the pages it holds for them instead of uploading the layers again.
+    pub fn hint_moved(&self, hints: Vec<photocraft_gpu::MoveHint>) {
+        let mut renderer = self.rs.renderer.write();
+        if let Some(comp) = renderer.callback_resources.get_mut::<Resources>().and_then(|res| res.compositor.as_mut()) {
+            comp.hint_moved(hints);
+        }
+    }
+
     /// Composite `region` of `doc` with the wgpu compositor straight into its display texture
     /// (no CPU pixels, no upload of the composite). `encode_srgb` stores the sRGB encoding of the
     /// composite (linear documents, see `photocraft_engine::display_color`). Returns `Err` when the

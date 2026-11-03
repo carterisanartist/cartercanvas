@@ -1171,6 +1171,51 @@ fn duplicates_copy_their_source_texture() {
     check(&mut g, &d, "duplicate missing a tile");
 }
 
+/// A Move drag shows the layer moved by whole pixels every frame. With a hint the layer's pages
+/// (content and mask) are shifted on the GPU and only the tiles the shift can't fill upload; the
+/// result matches the CPU oracle on whole textures and across page cells. A hint whose `from`
+/// isn't what the compositor holds is ignored.
+#[test]
+fn moved_layers_shift_their_pages_instead_of_uploading() {
+    let Some(mut g) = gpu() else { return };
+    let mut d = base_doc(1536, 1024);
+    let mut top = noise_layer("top", PixelFormat::RGBA8, Rect::new(0, 0, 1536, 1024), 83, 0.2);
+    top.mask = Some(mask(Rect::new(0, 0, 1536, 1024), 29, 1.0));
+    let id = top.id;
+    d.layers.push(top);
+    check(&mut g, &d, "before the move");
+    let tiles = Rect::new(0, 0, 1536, 1024).tile_count() as usize;
+    let moved = |s: &photocraft_raster::Surface, dx: i32, dy: i32| s.translated(dx, dy, photocraft_compose::bounds::content_bounds(s));
+    let mut stale = None;
+    for (dx, dy) in [(37, -19), (-101, 64), (256, 0), (3, 2)] {
+        let layer = &mut d.layers[1];
+        let from = layer.surface().unwrap().clone();
+        let from_mask = layer.mask.as_ref().unwrap().surface.clone();
+        let (to, to_mask) = (moved(&from, dx, dy), moved(&from_mask, dx, dy));
+        *layer.surface_mut().unwrap() = to.clone();
+        layer.mask.as_mut().unwrap().surface = to_mask.clone();
+        let hints = vec![
+            photocraft_gpu::MoveHint { layer: id, from: from.clone(), to, dx, dy },
+            photocraft_gpu::MoveHint { layer: id, from: from_mask, to: to_mask, dx, dy },
+        ];
+        g.comp.hint_moved(hints.clone());
+        g.paged.hint_moved(hints);
+        let stats = diff_rect(&mut g, &d, d.bounds(), &format!("moved by ({dx}, {dy})")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(stats.tiles_moved > 0, "({dx}, {dy}): {stats:?}");
+        assert!(stats.tiles_uploaded < tiles, "({dx}, {dy}) uploads under half the tiles of the two surfaces: {stats:?}");
+        stale.get_or_insert(from);
+    }
+    // A hint from a surface the compositor no longer holds: uploads as without one, still exact.
+    let layer = &mut d.layers[1];
+    let to = moved(layer.surface().unwrap(), 5, 5);
+    *layer.surface_mut().unwrap() = to.clone();
+    let hint = photocraft_gpu::MoveHint { layer: id, from: stale.unwrap(), to, dx: 5, dy: 5 };
+    g.comp.hint_moved(vec![hint.clone()]);
+    g.paged.hint_moved(vec![hint]);
+    let stats = diff_rect(&mut g, &d, d.bounds(), "stale hint").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(stats.tiles_moved, 0, "{stats:?}");
+}
+
 /// #2422: a mask whose default pixel changes without touching its tiles (Invert on a sparse mask)
 /// must re-upload the absent tiles between its stored ones, not keep the old default on the GPU.
 #[test]

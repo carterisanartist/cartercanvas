@@ -25,6 +25,9 @@ pub struct Stats {
     /// Tiles a new layer texture took from another layer's texture by a GPU copy (a duplicate
     /// shares its source's tiles) instead of uploading them.
     pub tiles_shared: usize,
+    /// Tiles of a moved layer's new pages filled by shifting its old pages on the GPU
+    /// ([`crate::MoveHint`]) instead of uploading them.
+    pub tiles_moved: usize,
     /// Effect layers whose shape was (re)rendered, fully or partially.
     pub fx_shapes: usize,
     /// Effect map programs run (one per effect whose maps were rebuilt).

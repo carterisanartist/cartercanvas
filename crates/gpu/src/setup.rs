@@ -150,6 +150,8 @@ impl Compositor {
             cmyk: 0,
             health: None,
             timer: None,
+            moves: Vec::new(),
+            moving: Vec::new(),
         }
         .with_texture_limit(device.limits().max_texture_dimension_2d);
         (comp, error)

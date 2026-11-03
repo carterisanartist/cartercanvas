@@ -205,8 +205,130 @@ fn properties_body_inner(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Photoshop's Adjustments panel: a grid of one-click adjustment layers.
+/// A touch tile: (command or command suffix, icon, name).
+pub(super) type TouchItem = (&'static str, &'static str, &'static str);
+
+/// The adjustments a touch screen lists by name, grouped by what they change: (section, tiles
+/// whose command is the suffix of `layer.newAdjustmentLayer.*`).
+pub(super) const TOUCH_ADJUSTMENTS: [(&str, &[TouchItem]); 3] = [
+    (
+        "Light",
+        &[
+            ("brightnessContrast", "sun", "Brightness/Contrast"),
+            ("exposure", "scan", "Exposure"),
+            ("levels", "gauge", "Levels"),
+            ("curves", "pen-tool", "Curves"),
+        ],
+    ),
+    (
+        "Color",
+        &[
+            ("vibrance", "sparkles", "Vibrance"),
+            ("hueSaturation", "droplet", "Hue/Saturation"),
+            ("colorBalance", "blend", "Color Balance"),
+            ("blackWhite", "contrast", "Black & White"),
+            ("photoFilter", "circle-dot", "Photo Filter"),
+            ("colorLookup", "grid-3x3", "Color Lookup"),
+            ("selectiveColor", "swatch-book", "Selective Color"),
+            ("channelMixer", "sliders-horizontal", "Channel Mixer"),
+        ],
+    ),
+    (
+        "Creative",
+        &[
+            ("gradientMap", "palette", "Gradient Map"),
+            ("invert", "squares-subtract", "Invert"),
+            ("posterize", "layers", "Posterize"),
+            ("threshold", "square", "Threshold"),
+        ],
+    ),
+];
+
+/// One-tap fixes a touch screen offers above the adjustments: (command, icon, name).
+const TOUCH_AUTO_FIXES: [TouchItem; 3] =
+    [("image.autoTone", "sparkles", "Auto Tone"), ("image.autoContrast", "contrast", "Auto Contrast"), ("image.autoColor", "palette", "Auto Color")];
+
+/// A touch row's height: a finger-sized target.
+const TOUCH_ROW: f32 = 44.0;
+
+/// A finger-sized button with an icon and its name, `width` points wide.
+fn touch_tile(ui: &mut egui::Ui, t: &Tokens, icon: &str, label: &str, width: f32, enabled: bool) -> egui::Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (r, resp) = ui.allocate_exact_size(vec2(width, TOUCH_ROW), sense);
+    let fill = if resp.is_pointer_button_down_on() { t.pressed } else { t.field };
+    ui.painter().rect_filled(r, t.radius_sm, fill);
+    ui.painter().rect_stroke(r, t.radius_sm, Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
+    let ink = if enabled { t.text } else { t.text_faint };
+    icons::paint(ui, Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(18.0, 18.0)), icon, 17.0, if enabled { t.icon } else { t.text_faint });
+    let font = egui::FontId::proportional(13.5);
+    let galley = crate::tab_strip::elided(ui, label, font, ink, (width - 44.0).max(10.0));
+    ui.painter().galley(pos2(r.left() + 36.0, r.center().y - galley.size().y / 2.0), galley, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    resp
+}
+
+/// `items` as two columns of [`touch_tile`]s; returns the id of the one tapped.
+fn touch_tiles<'a>(ui: &mut egui::Ui, t: &Tokens, items: impl Iterator<Item = (&'a str, &'a str, &'a str, bool)>) -> Option<&'a str> {
+    let gap = 6.0;
+    // A floating scroll bar draws over the content's right edge: keep the tiles clear of it
+    // (and their border inside the clip).
+    let scroll = ui.spacing().scroll;
+    let bar = if scroll.floating { scroll.floating_width + scroll.bar_outer_margin } else { 0.0 };
+    let width = ((ui.available_width() - bar - 1.0 - gap) / 2.0).floor().max(60.0);
+    let mut tapped = None;
+    let items: Vec<_> = items.collect();
+    for row in items.chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &(id, icon, label, enabled) in row {
+                if touch_tile(ui, t, icon, label, width, enabled).clicked() {
+                    tapped = Some(id);
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+    tapped
+}
+
+/// A section title over a group of touch tiles.
+fn touch_section(ui: &mut egui::Ui, t: &Tokens, title: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(title).color(t.text_dim).size(12.5).strong());
+    ui.add_space(2.0);
+}
+
+/// The Adjustments panel for fingers: one-tap Auto fixes, then every adjustment by name in
+/// labelled, finger-sized tiles (an icon grid tells nothing without hover tooltips).
+fn adjustments_touch(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let t = Tokens::get(ui.ctx());
+    touch_section(ui, &t, tl!("Quick fixes"));
+    let autos = TOUCH_AUTO_FIXES.map(|(id, icon, label)| (id, icon, tl!(label), crate::menus::is_enabled(app, id)));
+    let auto = touch_tiles(ui, &t, autos.into_iter());
+    let mut add = None;
+    for (section, items) in TOUCH_ADJUSTMENTS {
+        touch_section(ui, &t, tl!(section));
+        if let Some(kind) = touch_tiles(ui, &t, items.iter().map(|&(kind, icon, label)| (kind, icon, tl!(label), true))) {
+            add = Some(kind);
+        }
+    }
+    let ctx = ui.ctx().clone();
+    if let Some(id) = auto {
+        let _ = crate::menus::invoke(app, &ctx, id, json!({}));
+    }
+    if let Some(kind) = add {
+        let _ = crate::menus::invoke(app, &ctx, &format!("layer.newAdjustmentLayer.{kind}"), json!({}));
+        app.ui.dock_tabs.properties = 0;
+    }
+}
+
+/// Photoshop's Adjustments panel: a grid of one-click adjustment layers. A touch screen lists
+/// them by name instead ([`adjustments_touch`]).
 pub(super) fn adjustments_grid(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    if theme::touch(ui.ctx()) {
+        adjustments_touch(app, ui);
+        return;
+    }
     let t = Tokens::get(ui.ctx());
     ui.label(RichText::new(tl!("Add an adjustment")).color(t.text_dim));
     ui.add_space(4.0);

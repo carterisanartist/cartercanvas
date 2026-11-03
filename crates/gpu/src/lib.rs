@@ -60,6 +60,7 @@ use photocraft_raster::{Surface, Tile};
 
 pub use camera_raw::{CAMERA_RAW_SHADER, CameraRawDevelop};
 pub use health::{DeviceHealth, Fault};
+pub use moves::MoveHint;
 pub use plan::{Kernel, Plan, Role, Unsupported, plan};
 pub use timing::{GpuTimer, GpuTiming};
 
@@ -125,6 +126,10 @@ pub struct Compositor {
     /// Timestamp queries measuring how long the GPU spends on a refresh (see
     /// [`Compositor::measure_gpu_time`]); `None` = not measured.
     timer: Option<timing::GpuTimer>,
+    /// Hints for the next render ([`Compositor::hint_moved`]).
+    moves: Vec<MoveHint>,
+    /// Hints the render under way took up, with the pages they shift.
+    moving: Vec<moves::Moving>,
 }
 use W::{F, I, U};
 
@@ -135,6 +140,7 @@ mod convert;
 mod encode;
 mod fx_passes;
 mod kit;
+mod moves;
 mod paging;
 #[cfg(not(target_arch = "wasm32"))]
 mod readback;

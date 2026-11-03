@@ -34,14 +34,24 @@ const ZOOM_ICON: &str = "scan";
 const QUICK_MASK_ICON: &str = "square-dashed";
 const MORE_ICON: &str = "ellipsis";
 
-/// The panel tabs, in the order a phone reaches for them.
-const TABS: [(&str, &str, Group); 6] = [
-    ("layers", "Layers", Group::Layers),
-    ("sliders-horizontal", "Properties", Group::Properties),
-    ("palette", "Color", Group::Color),
-    ("brush", "Brushes", Group::Brushes),
-    ("clock", "History", Group::History),
-    ("navigation", "Navigator", Group::Navigator),
+/// What a phone tab opens in the sheet.
+#[derive(Clone, Copy)]
+enum Sheet {
+    /// A panel group, on its last selected tab.
+    Group(Group),
+    /// One panel (by its docking id), whatever tab its group was left on.
+    Panel(&'static str),
+}
+
+/// The panel tabs, in the order a phone reaches for them. Adjust has its own tab: it is what
+/// most people open a photo to do. Navigator has none: pinching and the zoom chip do its job.
+const TABS: [(&str, &str, Sheet); 6] = [
+    ("layers", "Layers", Sheet::Group(Group::Layers)),
+    ("wand-sparkles", "Adjust", Sheet::Panel("adjustments")),
+    ("sliders-horizontal", "Properties", Sheet::Panel("properties")),
+    ("palette", "Color", Sheet::Group(Group::Color)),
+    ("brush", "Brushes", Sheet::Group(Group::Brushes)),
+    ("clock", "History", Sheet::Group(Group::History)),
 ];
 
 /// The height of the bottom bars: the tool strip, a hairline and the panel tabs.
@@ -392,11 +402,14 @@ fn tab_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let rtl = crate::direction::is_rtl();
     let w = rect.width() / TABS.len() as f32;
     let font = egui::FontId::proportional(10.5);
-    for (i, (icon, name, group)) in TABS.iter().enumerate() {
+    for (i, (icon, name, sheet)) in TABS.iter().enumerate() {
         let slot = if rtl { TABS.len() - 1 - i } else { i };
         let r = Rect::from_min_size(pos2(rect.left() + w * slot as f32, rect.top()), vec2(w, rect.height()));
         let resp = ui.interact(r, ui.scope_id().with(("phone-tab", i)), Sense::click());
-        let on = crate::panel_docking::rail_on(app, *group);
+        let on = match sheet {
+            Sheet::Group(group) => crate::panel_docking::rail_on(app, *group),
+            Sheet::Panel(panel) => crate::panel_docking::sheet_shows(app, panel),
+        };
         let pill = Rect::from_center_size(pos2(r.center().x, r.top() + 17.0), vec2(48.0f32.min(w - 6.0), 26.0));
         if on {
             ui.painter().rect_filled(pill, 13.0, t.accent_soft);
@@ -411,7 +424,10 @@ fn tab_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
         ui.painter().galley(text_pos, galley, t.text);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
         if resp.clicked() {
-            crate::panel_docking::rail_click(app, *group);
+            match sheet {
+                Sheet::Group(group) => crate::panel_docking::rail_click(app, *group),
+                Sheet::Panel(panel) => crate::panel_docking::sheet_toggle(app, panel),
+            }
         }
     }
 }

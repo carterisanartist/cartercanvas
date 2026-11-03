@@ -152,8 +152,13 @@ pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> Option<(Arc<Do
             Ok(d) => {
                 // Duotone documents display through their inks.
                 let d = photocraft_engine::mode_cmds::display_document(&d).unwrap_or(d);
+                let last = p.offsets.last().copied().unwrap_or((0, 0));
+                let hints = move_hints(p.shown.as_deref().unwrap_or(&doc), &d, &p.moving, (offset.0 - last.0, offset.1 - last.1));
                 p.shown = Some(Arc::new(d));
                 p.offsets.push(offset);
+                if let Some(gpu) = &app.gpu {
+                    gpu.hint_moved(hints);
+                }
             }
             Err(_) => {
                 p.shown = None;
@@ -164,6 +169,39 @@ pub(crate) fn display_doc(app: &mut PhotocraftApp, idx: usize) -> Option<(Arc<Do
     }
     let p = app.move_preview.as_ref()?;
     Some((p.shown.clone()?, p.key()))
+}
+
+/// What the GPU compositor may shift instead of uploading ([`photocraft_gpu::MoveHint`]): the
+/// pixel surfaces of the `moving` layers that differ between the frame shown before (`was`) and
+/// the next one (`now`), which a drag moved by `d` with `Surface::translated` (raster pixels,
+/// type caches, masks). Shapes and Smart Objects aren't hinted: their pixels may be rendered
+/// again rather than shifted.
+fn move_hints(was: &Document, now: &Document, moving: &[LayerId], d: (i32, i32)) -> Vec<photocraft_gpu::MoveHint> {
+    fn pixels(l: &photocraft_doc::Layer) -> Option<&photocraft_raster::Surface> {
+        match &l.content {
+            photocraft_doc::LayerContent::Raster(s) => Some(s),
+            photocraft_doc::LayerContent::Text(t) => t.cache.as_ref(),
+            _ => None,
+        }
+    }
+    fn same(a: &photocraft_raster::Surface, b: &photocraft_raster::Surface) -> bool {
+        a.tiles().count() == b.tiles().count() && a.tiles().zip(b.tiles()).all(|((ca, ta), (cb, tb))| ca == cb && Arc::ptr_eq(ta, tb))
+    }
+    if d == (0, 0) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for &id in moving {
+        let (Some(a), Some(b)) = (was.layer(id), now.layer(id)) else { continue };
+        for (from, to) in [(pixels(a), pixels(b)), (a.mask.as_ref().map(|m| &m.surface), b.mask.as_ref().map(|m| &m.surface))] {
+            if let (Some(from), Some(to)) = (from, to)
+                && !same(from, to)
+            {
+                out.push(photocraft_gpu::MoveHint { layer: id, from: from.clone(), to: to.clone(), dx: d.0, dy: d.1 });
+            }
+        }
+    }
+    out
 }
 
 /// Where shape layer `l` paints, effects included, not cut at the canvas as its rendered pixels

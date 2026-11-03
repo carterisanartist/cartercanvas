@@ -921,10 +921,8 @@ impl Surface {
         for (_, t) in sources() {
             uniform.value_of(t, bpp);
         }
-        // The fill row: one tile row of the default pixel, so the regions a shift vacates
-        // fill with bulk copies (empty when the default is zero — the tile starts zeroed).
-
-        // One row of the default pixel, so the regions a shift vacates fill with bulk copies.
+        // One tile row of the default pixel, so the regions a shift vacates fill with bulk copies
+        // (empty when the default is zero: the tile starts zeroed).
         let fill_row: Vec<u8> = if self.default_pixel.iter().any(|&b| b != 0) {
             let mut row = Vec::with_capacity(TILE_SIZE as usize * bpp);
             for _ in 0..TILE_SIZE {

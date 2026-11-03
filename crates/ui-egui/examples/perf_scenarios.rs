@@ -102,6 +102,8 @@ struct Bench {
     errors: Vec<(String, String)>,
     /// The row being timed, so a panic inside it is reported against that row.
     current: Option<String>,
+    /// The document the last Move drag frame showed (the canvas keeps it to hint the next move).
+    drag_shown: std::cell::RefCell<Option<photocraft_doc::Document>>,
 }
 
 impl Bench {
@@ -161,11 +163,17 @@ impl Bench {
         let was = doc.layer(id).and_then(|l| photocraft_compose::change_bounds(l, all)).ok_or("no bounds")?;
         // Frame i shows offset (d, d / 2); the canvas showed the previous frame's.
         let (d, prev) = (3 * i as i32 + 1, if i == 0 { 0 } else { 3 * i as i32 - 2 });
+        let before = self.drag_shown.borrow_mut().take().filter(|_| i > 0).unwrap_or_else(|| (*doc).clone());
         let t = Instant::now();
         let shown = photocraft_engine::layer_multi_cmds::moved(&doc, &[id], d, d / 2).map_err(|e| e.to_string())?;
         let damage = was.translate(prev, prev / 2).union(&was.translate(d, d / 2)).inflate(1).intersect(&doc.bounds());
         match &self.gpu {
             Some((g, rs)) => {
+                // As `move_ui` hints the canvas: the layer's pixels moved since the last frame.
+                let pixels = |doc: &photocraft_doc::Document| doc.layer(id).and_then(|l| l.surface().cloned());
+                if let (Some(from), Some(to)) = (pixels(&before), pixels(&shown)) {
+                    g.hint_moved(vec![photocraft_gpu::MoveHint { layer: id, from, to, dx: d - prev, dy: d / 2 - prev / 2 }]);
+                }
                 g.refresh(doc.id.0, &shown, Some(damage), None);
                 let _ = rs.device.poll(eframe::wgpu::PollType::Wait { submission_index: None, timeout: None });
             }
@@ -173,7 +181,9 @@ impl Bench {
                 std::hint::black_box(photocraft_compose::render(&shown, damage));
             }
         }
-        Ok(ms(t))
+        let elapsed = ms(t);
+        *self.drag_shown.borrow_mut() = Some(shown);
+        Ok(elapsed)
     }
 
     fn gpu_bytes(&self, s: &Session) -> Option<u64> {
@@ -363,6 +373,7 @@ fn main() {
     let mut b = Bench {
         gpu,
         sampler: RssSampler::start(std::time::Duration::from_millis(2)),
+        drag_shown: Default::default(),
         reps,
         only: arg(&args, "--only"),
         rows: Vec::new(),

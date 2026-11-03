@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use photocraft_ui_egui::PhotocraftApp;
+use photocraft_ui_egui::{PhotocraftApp, Tool};
 use serde_json::json;
 
 /// Bump when a new set is added below; each install applies the sets it hasn't seen.
@@ -14,6 +14,7 @@ const MARKER: &str = "touch-defaults";
 
 /// Applies the sets newer than the install's marker and records the newest.
 pub fn apply(app: &mut PhotocraftApp, config: &Path) {
+    launch_tool(app);
     let marker = config.join(MARKER);
     let seen = std::fs::read_to_string(&marker).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
     if seen >= VERSION {
@@ -35,6 +36,15 @@ pub fn apply(app: &mut PhotocraftApp, config: &Path) {
     }
     if let Err(e) = std::fs::write(&marker, VERSION.to_string()) {
         log::warn!("touch defaults marker {}: {e}", marker.display());
+    }
+}
+
+/// Every launch: a Type tool left selected last time starts as the Move tool. The first tap on
+/// a photo just opened would otherwise drop a text box on it and raise the keyboard.
+fn launch_tool(app: &mut PhotocraftApp) {
+    if app.ui.tool.is_type() {
+        app.ui.tool = Tool::Move;
+        app.ui.remember_group_tool();
     }
 }
 
@@ -63,6 +73,20 @@ mod tests {
         apply(&mut app, &dir);
         assert_eq!(color_settings(&app)["askOnMismatch"], true);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_type_tool_left_selected_starts_as_move_and_other_tools_stay() {
+        let dir = Path::new("/nonexistent/cartercanvas-config");
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), photocraft_ui_egui::Services::default());
+        for tool in [Tool::Type, Tool::VerticalType, Tool::HorizontalTypeMask] {
+            app.ui.tool = tool;
+            apply(&mut app, dir);
+            assert_eq!(app.ui.tool, Tool::Move, "{tool:?}");
+        }
+        app.ui.tool = Tool::Brush;
+        apply(&mut app, dir);
+        assert_eq!(app.ui.tool, Tool::Brush, "a painting tool is kept");
     }
 
     #[test]

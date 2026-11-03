@@ -97,6 +97,8 @@ impl Compositor {
         self.patterns.clear();
         self.temps.clear();
         self.pool.clear();
+        self.moves.clear();
+        self.moving.clear();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -159,6 +161,7 @@ impl Compositor {
         self.recorded = 0;
         self.layer_alloc = None;
         self.admit_freed = 0;
+        self.take_moves(doc.id);
 
         // Only render owns submission. A caller may discard encode's command buffer, so it
         // cannot establish (or consume) a checkpoint whose GPU copy might never execute.
@@ -287,6 +290,7 @@ impl Compositor {
         stats.evicted += self.evict().0;
         self.temps.retain(|(_, used)| frame.saturating_sub(*used) < 240);
         self.evict_patterns();
+        self.finish_moves();
         Ok(stats)
     }
 

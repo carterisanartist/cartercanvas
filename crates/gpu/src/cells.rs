@@ -360,6 +360,8 @@ impl Compositor {
             // Only the region moved (painting past a layer's tiles grows it): keep the texels the
             // old texture already holds instead of converting and uploading every tile again.
             let kept = self.residents.remove(&key).map_or(Rect::EMPTY, |old| keep_overlap(device, queue, &old, &mut r));
+            // A moved layer (a Move drag) starts as its old pages shifted on the GPU.
+            let moved = if kept.is_empty() { self.shift_in(encoder, key, surface, &mut r, stats) } else { Vec::new() };
             // A new layer whose tiles another resident already holds (a duplicate shares its
             // source's tiles) starts as a GPU copy of that texture. Duplicating a 20 MP photo
             // converted and uploaded every tile again.
@@ -373,6 +375,7 @@ impl Compositor {
                 .filter(|(n, _)| *n > 0)
                 .max_by_key(|(n, _)| *n);
             if kept.is_empty()
+                && moved.is_empty()
                 && let Some((n, o)) = donor.and_then(|(n, k)| Some((n, self.residents.get_mut(&k)?)))
             {
                 // Recorded in the frame's encoder, after the writes and copies that brought the
@@ -393,7 +396,8 @@ impl Compositor {
                 // brought up to date below, like those of a resident that didn't move.
                 let mut present = Vec::new();
                 let mut missing = Vec::new();
-                for c in region.tiles().filter(|c| !kept.contains_rect(&c.rect())) {
+                let moved: std::collections::HashSet<TileCoord> = moved.into_iter().collect();
+                for c in region.tiles().filter(|c| !kept.contains_rect(&c.rect()) && !moved.contains(c)) {
                     match surface.tile(c) {
                         Some(t) => present.push((c, t.clone())),
                         None if default_nonzero => missing.push(c),

@@ -343,3 +343,36 @@ fn floating_selection_does_not_snap_to_its_own_starting_outline_or_preview_at_ze
     crate::canvas::tool_event(&mut app, ToolEvent::Up { x: 18.0, y: 17.0 }, m);
     assert_eq!(offset(&app), Some((2, 1)));
 }
+
+/// Drag frames hint the GPU compositor with each moved pixel surface (raster pixels and linked
+/// masks) as the last frame showed it and as the next one shows it, so it can shift its pages;
+/// surfaces that didn't move (an unlinked mask) and shapes, whose pixels may be rendered again,
+/// aren't hinted.
+#[test]
+fn drag_frames_hint_the_surfaces_that_moved() {
+    use photocraft_doc::{Layer, LayerMask};
+    let mut doc = photocraft_doc::Document::new("hints", photocraft_geom::Size::new(64, 64), photocraft_color::ColorMode::Rgb, photocraft_color::SampleType::U8);
+    let mut l = Layer::raster("pixels", doc.pixel_format());
+    l.surface_mut().unwrap().fill_rect(Rect::new(4, 4, 40, 40), &[1.0, 0.0, 0.0, 1.0]);
+    let mut m = LayerMask::reveal_all();
+    m.surface.fill_rect(Rect::new(0, 0, 20, 20), &[0.0]);
+    l.mask = Some(m);
+    let id = l.id;
+    doc.layers.push(l);
+    let at = |doc: &photocraft_doc::Document, d: i32| photocraft_engine::layer_multi_cmds::moved(doc, &[id], d, 0).unwrap();
+    let (was, now) = (at(&doc, 3), at(&doc, 7));
+    let hints = super::move_hints(&was, &now, &[id], (4, 0));
+    assert_eq!(hints.len(), 2, "pixels and mask");
+    let layer = |d: &photocraft_doc::Document| d.layer(id).unwrap().clone();
+    let (a, b) = (layer(&was), layer(&now));
+    for (h, (from, to)) in hints.iter().zip([(a.surface().unwrap(), b.surface().unwrap()), (&a.mask.as_ref().unwrap().surface, &b.mask.as_ref().unwrap().surface)]) {
+        assert_eq!((h.layer, h.dx, h.dy), (id, 4, 0));
+        assert!(h.from.tiles().zip(from.tiles()).all(|((_, x), (_, y))| std::sync::Arc::ptr_eq(x, y)), "from is the shown surface itself");
+        assert!(h.to.tiles().zip(to.tiles()).all(|((_, x), (_, y))| std::sync::Arc::ptr_eq(x, y)));
+    }
+    assert!(super::move_hints(&was, &now, &[id], (0, 0)).is_empty(), "no move, no hint");
+
+    doc.layers[0].mask.as_mut().unwrap().linked = false;
+    let hints = super::move_hints(&at(&doc, 3), &at(&doc, 7), &[id], (4, 0));
+    assert_eq!(hints.len(), 1, "an unlinked mask stays put");
+}

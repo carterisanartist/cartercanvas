@@ -1192,6 +1192,26 @@ pub(crate) fn rail_on(app: &PhotocraftApp, group: Group) -> bool {
     })
 }
 
+/// The compact layout's sheet shows `panel` as its selected tab.
+pub(crate) fn sheet_shows(app: &PhotocraftApp, panel: &str) -> bool {
+    app.ui.compact && in_sheet(app, panel) && app.ui.docking.as_ref().is_some_and(|workspace| panel_active(&workspace.layout, panel))
+}
+
+/// A phone tab for one panel rather than a group: opens the sheet on `panel` (or switches the
+/// open sheet to it), or closes the sheet when it already shows `panel`.
+pub(crate) fn sheet_toggle(app: &mut PhotocraftApp, panel: &str) {
+    let result = if sheet_shows(app, panel) {
+        close_sheet(app)
+    } else if in_sheet(app, panel) {
+        dock_command(app, "window.panel.activate", &json!({"panel": panel}))
+    } else {
+        open_sheet(app, panel)
+    };
+    if let Err(error) = result {
+        app.ui.status = error;
+    }
+}
+
 pub(crate) fn rail_click(app: &mut PhotocraftApp, group: Group) {
     if app.ui.compact {
         let shown = PANELS.iter().find(|p| p.2 == group && in_sheet(app, p.0)).map(|p| p.0);

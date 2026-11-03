@@ -153,7 +153,7 @@ fn panel_tabs_open_and_close_the_sheet() {
     frame(&mut app, &ctx, 0.0, vec![]);
     let w = SCREEN.x / TABS.len() as f32;
     let tab = |i: usize| pos2(w * i as f32 + w / 2.0, SCREEN.y - TAB_ROW / 2.0);
-    let index = |group: Group| TABS.iter().position(|t| t.2 == group).unwrap();
+    let index = |group: Group| TABS.iter().position(|t| matches!(t.2, Sheet::Group(g) if g == group)).unwrap();
     tap(&mut app, &ctx, 1.0, tab(index(Group::Layers)));
     assert!(crate::panel_docking::rail_on(&app, Group::Layers));
     assert!(crate::panel_docking::sheet_open(&app));
@@ -161,6 +161,25 @@ fn panel_tabs_open_and_close_the_sheet() {
     assert!(crate::panel_docking::rail_on(&app, Group::Color) && !crate::panel_docking::rail_on(&app, Group::Layers), "one sheet at a time");
     tap(&mut app, &ctx, 3.0, tab(index(Group::Color)));
     assert!(!crate::panel_docking::sheet_open(&app), "the open group's tab closes the sheet");
+}
+
+#[test]
+fn adjust_and_properties_tabs_each_open_their_own_panel() {
+    let mut app = app();
+    app.run("file.new", serde_json::json!({"width": 64, "height": 64})).unwrap();
+    let ctx = context();
+    frame(&mut app, &ctx, 0.0, vec![]);
+    let w = SCREEN.x / TABS.len() as f32;
+    let tab = |i: usize| pos2(w * i as f32 + w / 2.0, SCREEN.y - TAB_ROW / 2.0);
+    let index = |name: &str| TABS.iter().position(|t| matches!(t.2, Sheet::Panel(p) if p == name)).unwrap();
+    assert!(!TABS.iter().any(|t| matches!(t.2, Sheet::Group(Group::Navigator))), "pinch and the zoom chip stand in for Navigator");
+    tap(&mut app, &ctx, 1.0, tab(index("adjustments")));
+    assert!(crate::panel_docking::sheet_shows(&app, "adjustments"), "Adjust opens the Adjustments panel");
+    tap(&mut app, &ctx, 2.0, tab(index("properties")));
+    assert!(crate::panel_docking::sheet_shows(&app, "properties"), "Properties switches the open sheet to its own panel");
+    assert!(!crate::panel_docking::sheet_shows(&app, "adjustments"));
+    tap(&mut app, &ctx, 3.0, tab(index("properties")));
+    assert!(!crate::panel_docking::sheet_open(&app), "the tab of the panel shown closes the sheet");
 }
 
 #[test]
