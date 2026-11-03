@@ -48,14 +48,7 @@ mod tests {
     use egui::pos2;
 
     fn xf(view: &View, rotation: f32) -> ViewXform {
-        ViewXform {
-            rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 800.0)),
-            zoom: view.zoom,
-            center: view.center,
-            flip: false,
-            rotation,
-            aspect: 1.0,
-        }
+        ViewXform { rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 800.0)), zoom: view.zoom, center: view.center, flip: false, rotation, aspect: 1.0 }
     }
 
     #[test]

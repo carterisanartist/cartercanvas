@@ -45,8 +45,8 @@ fn encode(image: &egui::ColorImage) -> Result<Vec<u8>, String> {
     }
     let w = u32::try_from(w).map_err(|_| "thumbnail too wide")?;
     let h = u32::try_from(h).map_err(|_| "thumbnail too tall")?;
-    let img = photocraft_codecs::Image::from_raw(w, h, photocraft_codecs::ChannelLayout::Rgba, photocraft_codecs::SampleType::U8, px)
-        .map_err(|e| e.to_string())?;
+    let img =
+        photocraft_codecs::Image::from_raw(w, h, photocraft_codecs::ChannelLayout::Rgba, photocraft_codecs::SampleType::U8, px).map_err(|e| e.to_string())?;
     photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &photocraft_codecs::EncodeOptions::default()).map_err(|e| e.to_string())
 }
 

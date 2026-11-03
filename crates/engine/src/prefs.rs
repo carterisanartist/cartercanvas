@@ -1370,9 +1370,7 @@ impl Session {
                 | Theme::AdwaitaDark
                 | Theme::BreezeDark
                 | Theme::SoftDark
-                | Theme::Carterware => {
-                    ("dark", "darkTheme")
-                }
+                | Theme::Carterware => ("dark", "darkTheme"),
                 Theme::StudioLight | Theme::ProLightGray | Theme::ProLight | Theme::Classic | Theme::Adwaita | Theme::BreezeLight | Theme::SoftLight => {
                     ("light", "lightTheme")
                 }

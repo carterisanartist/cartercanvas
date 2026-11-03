@@ -144,7 +144,14 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             });
             // A phone shows a few options at a time: fades mark the ends with more to scroll to.
             if super::phone(app) {
-                super::phone_bars::edge_fades(ui, &t, scrolled.inner_rect, scrolled.state.clamped_offset().x, scrolled.content_size.x, scrolled.inner_rect.width());
+                super::phone_bars::edge_fades(
+                    ui,
+                    &t,
+                    scrolled.inner_rect,
+                    scrolled.state.clamped_offset().x,
+                    scrolled.content_size.x,
+                    scrolled.inner_rect.width(),
+                );
             }
         });
 }

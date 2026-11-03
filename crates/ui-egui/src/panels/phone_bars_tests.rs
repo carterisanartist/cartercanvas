@@ -20,13 +20,11 @@ fn context() -> egui::Context {
 }
 
 fn frame(app: &mut PhotocraftApp, ctx: &egui::Context, time: f64, events: Vec<Event>) {
-    let mut out = ctx.run_ui(
-        egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), ..Default::default() },
-        |ui| {
+    let mut out =
+        ctx.run_ui(egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), ..Default::default() }, |ui| {
             phone_bars(app, ui);
             phone_overlays(app, ui.ctx());
-        },
-    );
+        });
     out.textures_delta.clear();
 }
 
@@ -44,7 +42,13 @@ fn tap(app: &mut PhotocraftApp, ctx: &egui::Context, time: f64, pos: Pos2) {
 /// Mask and Edit Toolbar.
 fn strip_buttons(ctx: &egui::Context) -> Vec<Rect> {
     let mut rects: Vec<Rect> = ctx.viewport(|v| {
-        v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter()).filter(|w| w.rect.size() == egui::Vec2::splat(TOOL_BUTTON) && w.sense.senses_click()).map(|w| w.rect).collect()
+        v.prev_pass
+            .widgets
+            .layers()
+            .flat_map(|(_, w)| w.iter())
+            .filter(|w| w.rect.size() == egui::Vec2::splat(TOOL_BUTTON) && w.sense.senses_click())
+            .map(|w| w.rect)
+            .collect()
     });
     rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
     rects.dedup();

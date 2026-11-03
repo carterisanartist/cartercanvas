@@ -687,9 +687,9 @@ impl SyntheticTarget {
 }
 
 #[cfg(test)]
-mod photos_tests;
-#[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod photos_tests;
 
 #[cfg(test)]
 mod screenshot_tests;

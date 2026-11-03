@@ -49,8 +49,8 @@ pub mod mask_thumbs_ui;
 mod navigator;
 mod options_bar;
 pub(super) mod panel_docking;
-mod phone_bars;
 mod panel_state;
+mod phone_bars;
 pub mod preset_panels;
 mod properties;
 pub mod props_layout;
@@ -98,11 +98,11 @@ pub(crate) use navigator::{last_navigator_controls, last_navigator_preview};
 #[cfg(test)]
 use options_bar::LAYER_PCT_W;
 pub use options_bar::options_bar;
-pub use phone_bars::{home_over_documents, phone, phone_bars, phone_bars_height, phone_overlays};
 #[cfg(test)]
 use options_bar::options_bar_height;
 pub(crate) use options_bar::{FIXED_SIZE_MAX_PX, opt_label};
 pub use panel_state::{migrate_panel_state, panel_state_id, remember_panel_state};
+pub use phone_bars::{home_over_documents, phone, phone_bars, phone_bars_height, phone_overlays};
 pub use properties::properties_window;
 #[cfg(test)]
 use properties::{adjustments_grid, properties_body};

@@ -87,15 +87,16 @@ pub fn home_over_documents(app: &mut PhotocraftApp) -> bool {
 fn tool_strip(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let rect = ui.max_rect();
     let rtl = crate::direction::is_rtl();
-    let chips = if rtl {
-        Rect::from_min_max(pos2(rect.right() - CHIPS_W, rect.top()), rect.max)
-    } else {
-        Rect::from_min_size(rect.min, vec2(CHIPS_W, rect.height()))
-    };
+    let chips =
+        if rtl { Rect::from_min_max(pos2(rect.right() - CHIPS_W, rect.top()), rect.max) } else { Rect::from_min_size(rect.min, vec2(CHIPS_W, rect.height())) };
     color_chips(app, ui, t, chips);
     let divider_x = if rtl { chips.left() } else { chips.right() };
     ui.painter().vline(divider_x, rect.y_range().shrink(12.0), Stroke::new(1.0, t.separator));
-    let strip = if rtl { Rect::from_min_max(rect.min, pos2(chips.left() - 1.0, rect.bottom())) } else { Rect::from_min_max(pos2(chips.right() + 1.0, rect.top()), rect.max) };
+    let strip = if rtl {
+        Rect::from_min_max(rect.min, pos2(chips.left() - 1.0, rect.bottom()))
+    } else {
+        Rect::from_min_max(pos2(chips.right() + 1.0, rect.top()), rect.max)
+    };
     let flyout_id = egui::Id::unique("phone-tool-flyout");
     let last_tool_id = egui::Id::unique("phone-tool-shown");
     let tool_changed = ui.data(|d| d.get_temp::<Tool>(last_tool_id)) != Some(app.ui.tool);
@@ -105,43 +106,40 @@ fn tool_strip(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
     let mut flyout_request: Option<(usize, Rect)> = None;
     let scrolled = ui
         .scope_builder(UiBuilder::new().max_rect(strip), |ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt("phone-tools")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-                    ui.set_height(strip.height());
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.add_space(6.0);
-                        for (si, section) in sections.iter().enumerate() {
-                            if si > 0 {
-                                strip_divider(ui, t);
+            egui::ScrollArea::horizontal().id_salt("phone-tools").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                ui.set_height(strip.height());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.add_space(6.0);
+                    for (si, section) in sections.iter().enumerate() {
+                        if si > 0 {
+                            strip_divider(ui, t);
+                        }
+                        for (slot_index, slot) in section {
+                            let resp = tool_button(app, ui, t, *slot_index, slot, flyout_id);
+                            if tool_changed && slot.contains(&app.ui.tool) {
+                                resp.scroll_to_me(Some(egui::Align::Center));
                             }
-                            for (slot_index, slot) in section {
-                                let resp = tool_button(app, ui, t, *slot_index, slot, flyout_id);
-                                if tool_changed && slot.contains(&app.ui.tool) {
-                                    resp.scroll_to_me(Some(egui::Align::Center));
-                                }
-                                if slot.len() > 1 && (held(ui, &resp) || resp.secondary_clicked()) {
-                                    flyout_request = Some((*slot_index, resp.rect));
-                                }
-                                slots.push((*slot_index, slot.clone(), resp.rect));
+                            if slot.len() > 1 && (held(ui, &resp) || resp.secondary_clicked()) {
+                                flyout_request = Some((*slot_index, resp.rect));
                             }
+                            slots.push((*slot_index, slot.clone(), resp.rect));
                         }
-                        strip_divider(ui, t);
-                        let quick_mask = app.session.active().is_some_and(|s| s.doc.quick_mask.is_some());
-                        let tip = if quick_mask { tl!("Edit in Standard Mode") } else { tl!("Edit in Quick Mask Mode") };
-                        if icons::button_with_icon_size_tip(ui, QUICK_MASK_ICON, TOOL_BUTTON, 22.0, quick_mask, tip, false).clicked() {
-                            let ctx = ui.ctx().clone();
-                            let _ = crate::menus::invoke(app, &ctx, "select.editInQuickMaskMode", json!({}));
-                        }
-                        if icons::button_with_icon_size_tip(ui, MORE_ICON, TOOL_BUTTON, 22.0, false, tl!("Edit Toolbar…"), false).clicked() {
-                            let ctx = ui.ctx().clone();
-                            let _ = crate::menus::invoke(app, &ctx, "edit.toolbar", json!({}));
-                        }
-                        ui.add_space(6.0);
-                    });
-                })
+                    }
+                    strip_divider(ui, t);
+                    let quick_mask = app.session.active().is_some_and(|s| s.doc.quick_mask.is_some());
+                    let tip = if quick_mask { tl!("Edit in Standard Mode") } else { tl!("Edit in Quick Mask Mode") };
+                    if icons::button_with_icon_size_tip(ui, QUICK_MASK_ICON, TOOL_BUTTON, 22.0, quick_mask, tip, false).clicked() {
+                        let ctx = ui.ctx().clone();
+                        let _ = crate::menus::invoke(app, &ctx, "select.editInQuickMaskMode", json!({}));
+                    }
+                    if icons::button_with_icon_size_tip(ui, MORE_ICON, TOOL_BUTTON, 22.0, false, tl!("Edit Toolbar…"), false).clicked() {
+                        let ctx = ui.ctx().clone();
+                        let _ = crate::menus::invoke(app, &ctx, "edit.toolbar", json!({}));
+                    }
+                    ui.add_space(6.0);
+                });
+            })
         })
         .inner;
     edge_fades(ui, t, strip, scrolled.state.clamped_offset().x, scrolled.content_size.x, scrolled.inner_rect.width());
@@ -243,7 +241,13 @@ fn tool_flyout(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens, slot: &[T
                     }
                     let ink = if current { t.accent_text } else { t.icon };
                     icons::paint(ui, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(22.0, 22.0)), icons::tool_icon(item), 20.0, ink);
-                    ui.painter().text(pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, tl!(item.label()), font.clone(), if current { t.accent_text } else { t.text });
+                    ui.painter().text(
+                        pos2(r.left() + 44.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        tl!(item.label()),
+                        font.clone(),
+                        if current { t.accent_text } else { t.text },
+                    );
                     ir.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, current, tl!(item.label())));
                     if ir.clicked() {
                         crate::tool_memory::select(app, item);
@@ -253,7 +257,8 @@ fn tool_flyout(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens, slot: &[T
             });
         },
     );
-    let pressed_outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| !area.response.rect.contains(p) && !button.contains(p)));
+    let pressed_outside =
+        ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| !area.response.rect.contains(p) && !button.contains(p)));
     if pressed_outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         ui.data_mut(|d| d.remove::<(usize, Rect)>(flyout_id));
     }
@@ -339,40 +344,40 @@ fn chip_command(app: &mut PhotocraftApp, id: &str) {
 
 /// The colour chips' long-press menu.
 fn color_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens, chips: Rect, menu_id: egui::Id) {
-    let items: [(&str, &str); 4] = [
-        ("Swap Colors", "swap"),
-        ("Default Colors", "default"),
-        ("Foreground Color…", "foreground"),
-        ("Background Color…", "background"),
-    ];
+    let items: [(&str, &str); 4] =
+        [("Swap Colors", "swap"), ("Default Colors", "default"), ("Foreground Color…", "foreground"), ("Background Color…", "background")];
     let font = egui::FontId::proportional(15.0);
     let width = 220.0;
     let screen = ui.ctx().content_rect();
     let x = chips.left().clamp(screen.left() + 8.0, (screen.right() - 8.0 - width).max(screen.left() + 8.0));
-    let area = egui::Area::new(menu_id.with("area")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(x, chips.top() - 6.0)).show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (label, action) in items {
-                let (r, ir) = ui.allocate_exact_size(vec2(width - 8.0, FLYOUT_ROW), Sense::click());
-                if ir.is_pointer_button_down_on() {
-                    ui.painter().rect_filled(r, t.radius_sm, t.pressed);
-                }
-                ui.painter().text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, tl!(label), font.clone(), t.text);
-                ir.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!(label)));
-                if ir.clicked() {
-                    ui.data_mut(|d| d.remove::<bool>(menu_id));
-                    match action {
-                        "swap" => chip_command(app, "tools.swapColors"),
-                        "default" => chip_command(app, "tools.defaultColors"),
-                        other => {
-                            crate::color_picker_ui::open(app, other);
+    let area = egui::Area::new(menu_id.with("area")).order(egui::Order::Foreground).pivot(Align2::LEFT_BOTTOM).fixed_pos(pos2(x, chips.top() - 6.0)).show(
+        ui.ctx(),
+        |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (label, action) in items {
+                    let (r, ir) = ui.allocate_exact_size(vec2(width - 8.0, FLYOUT_ROW), Sense::click());
+                    if ir.is_pointer_button_down_on() {
+                        ui.painter().rect_filled(r, t.radius_sm, t.pressed);
+                    }
+                    ui.painter().text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, tl!(label), font.clone(), t.text);
+                    ir.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tl!(label)));
+                    if ir.clicked() {
+                        ui.data_mut(|d| d.remove::<bool>(menu_id));
+                        match action {
+                            "swap" => chip_command(app, "tools.swapColors"),
+                            "default" => chip_command(app, "tools.defaultColors"),
+                            other => {
+                                crate::color_picker_ui::open(app, other);
+                            }
                         }
                     }
                 }
-            }
-        });
-    });
-    let pressed_outside = ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| !area.response.rect.contains(p) && !chips.contains(p)));
+            });
+        },
+    );
+    let pressed_outside =
+        ui.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| !area.response.rect.contains(p) && !chips.contains(p)));
     if pressed_outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         ui.data_mut(|d| d.remove::<bool>(menu_id));
     }
@@ -422,9 +427,11 @@ fn zoom_chip(app: &mut PhotocraftApp, ctx: &egui::Context, t: &Tokens, canvas: R
     }
     let text = format!("{}%", crate::canvas::fmt_zoom(zoom * 100.0));
     let mut tapped = false;
-    let area = egui::Area::new(egui::Id::unique("phone-zoom-chip")).order(egui::Order::Middle).pivot(Align2::RIGHT_BOTTOM).fixed_pos(canvas.right_bottom() - vec2(10.0, 10.0)).show(
-        ctx,
-        |ui| {
+    let area = egui::Area::new(egui::Id::unique("phone-zoom-chip"))
+        .order(egui::Order::Middle)
+        .pivot(Align2::RIGHT_BOTTOM)
+        .fixed_pos(canvas.right_bottom() - vec2(10.0, 10.0))
+        .show(ctx, |ui| {
             let font = egui::FontId::proportional(13.0);
             let galley = ui.painter().layout_no_wrap(text.clone(), font, t.text);
             let size = vec2(galley.size().x + 40.0, 30.0);
@@ -436,8 +443,7 @@ fn zoom_chip(app: &mut PhotocraftApp, ctx: &egui::Context, t: &Tokens, canvas: R
             ui.painter().galley(pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0), galley, t.text);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::fmt(tl!("Zoom {zoom}, fit on screen"), &[("zoom", &text)])));
             tapped = resp.clicked();
-        },
-    );
+        });
     if tapped && let Err(error) = app.run("view.fitOnScreen", json!({})) {
         app.ui.status = error;
         app.ui.status_error = true;
@@ -467,9 +473,11 @@ fn message_chip(app: &mut PhotocraftApp, ctx: &egui::Context, t: &Tokens, canvas
     // Never wider than the screen, whatever the canvas rect says.
     let max_w = (canvas.width() - zoom_w - 30.0).min(ctx.content_rect().width() - 20.0).max(80.0);
     let mut dismissed = false;
-    egui::Area::new(egui::Id::unique("phone-message-chip")).order(egui::Order::Middle).pivot(Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(10.0, -10.0)).show(
-        ctx,
-        |ui| {
+    egui::Area::new(egui::Id::unique("phone-message-chip"))
+        .order(egui::Order::Middle)
+        .pivot(Align2::LEFT_BOTTOM)
+        .fixed_pos(canvas.left_bottom() + vec2(10.0, -10.0))
+        .show(ctx, |ui| {
             let font = egui::FontId::proportional(13.0);
             let ink = if error { t.warning } else { t.text };
             let galley = ui.painter().layout(app.ui.status.clone(), font, ink, max_w - 24.0);
@@ -480,8 +488,7 @@ fn message_chip(app: &mut PhotocraftApp, ctx: &egui::Context, t: &Tokens, canvas
             ui.painter().galley(pos2(r.left() + 12.0, r.center().y - galley.size().y / 2.0), galley, ink);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, app.ui.status.clone()));
             dismissed = resp.clicked();
-        },
-    );
+        });
     if dismissed {
         ctx.data_mut(|d| d.insert_temp(seen_id, (app.ui.status.clone(), f64::NEG_INFINITY)));
     }

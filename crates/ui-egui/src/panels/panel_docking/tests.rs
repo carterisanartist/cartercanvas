@@ -900,7 +900,8 @@ fn the_active_tab_stands_out_from_the_strip_in_every_theme() {
         let t = crate::theme::Tokens::for_kind(kind);
         let (strip, active) = tab_backgrounds(&t);
         assert!(strip.a() == 255 && active.a() == 255, "{kind:?}: {strip:?} {active:?}");
-        let diff: i32 = [(strip.r(), active.r()), (strip.g(), active.g()), (strip.b(), active.b())].iter().map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).sum();
+        let diff: i32 =
+            [(strip.r(), active.r()), (strip.g(), active.g()), (strip.b(), active.b())].iter().map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs()).sum();
         assert!(diff >= 18, "{kind:?}: strip {strip:?} and active tab {active:?} look alike");
     }
 }
@@ -913,7 +914,13 @@ fn touch_dock_tabs_overflow_instead_of_shrinking() {
     let group = ["color", "swatches", "gradients", "patterns"];
     let tabs = |h: &Harness<'static, PhotocraftApp>| -> (Vec<(String, egui::Rect)>, bool) {
         let hits = DockArea::<String>::hit_rects(&h.ctx, area_id());
-        let shown = hits.iter().filter_map(|(hit, r)| match hit { Hit::Tab(p) if group.contains(&p.as_str()) => Some((p.clone(), *r)), _ => None }).collect();
+        let shown = hits
+            .iter()
+            .filter_map(|(hit, r)| match hit {
+                Hit::Tab(p) if group.contains(&p.as_str()) => Some((p.clone(), *r)),
+                _ => None,
+            })
+            .collect();
         let overflow = hits.iter().any(|(hit, _)| matches!(hit, Hit::Overflow(p) if group.contains(&p.as_str())));
         (shown, overflow)
     };

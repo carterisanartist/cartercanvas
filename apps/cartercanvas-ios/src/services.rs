@@ -153,9 +153,10 @@ pub fn with_automation(mut services: Services, documents: &Path) -> Services {
         let opened = open.open_pcraft(path).map_err(|error| error.to_string())?;
         Ok(opened.map(|doc| (file_name(path), doc)))
     }));
-    services.automation_save = Some(Arc::new(move |doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings, ctl: &photocraft_ui_egui::jobs_ui::SaveCtl| {
-        save_through(doc, path, settings, ctl, |path, bytes, _| workspace.write(path, bytes).map_err(|error| error.to_string()))
-    }));
+    services.automation_save =
+        Some(Arc::new(move |doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings, ctl: &photocraft_ui_egui::jobs_ui::SaveCtl| {
+            save_through(doc, path, settings, ctl, |path, bytes, _| workspace.write(path, bytes).map_err(|error| error.to_string()))
+        }));
     services.automation_authorize = Some(photocraft_automation::workspace::authorize_desktop_engine_step);
     services.automation_command = Some(Box::new(|id: &str, params: &serde_json::Value| {
         photocraft_automation::workspace::authorize_desktop_engine_command(id, params).map_err(|error| error.to_string())

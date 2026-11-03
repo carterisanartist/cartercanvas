@@ -1414,7 +1414,10 @@ fn photo_library_home_leads_with_photos_and_lists_recents_as_pictures() {
     assert!(h.query_by_label_contains("Get Support").is_none() && h.query_by_label_contains("Join us on Discord").is_none(), "no big support button");
     let first = h.get_by_label("IMG_0000.HEIC").rect();
     let second = h.get_by_label("IMG_0001.HEIC").rect();
-    assert!((first.top() - second.top()).abs() < 0.5 && (second.left() > first.right() || first.left() > second.right()), "recents share a row: {first:?} {second:?}");
+    assert!(
+        (first.top() - second.top()).abs() < 0.5 && (second.left() > first.right() || first.left() > second.right()),
+        "recents share a row: {first:?} {second:?}"
+    );
     assert!(first.width() >= 96.0, "a picture is big enough to tap: {first:?}");
     let poll = |h: &mut egui_kittest::Harness<'_, (PhotocraftApp, bool)>| {
         let ctx = h.ctx.clone();

@@ -1120,7 +1120,8 @@ pub fn share(app: &mut PhotocraftApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let stem = st.doc.name.rsplit_once('.').map_or(st.doc.name.as_str(), |(a, _)| a);
     let stem = if stem.trim().trim_matches('.').is_empty() { "Untitled".to_string() } else { export_name(stem) };
-    let fmt = serde_json::to_value(app.session.prefs().export.quick_export_format).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "png".into());
+    let fmt =
+        serde_json::to_value(app.session.prefs().export.quick_export_format).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "png".into());
     let path = share_dir()?.join(format!("{stem}.{fmt}"));
     let r = app.run("file.export.quickExport", json!({"path": path.to_string_lossy()}))?;
     let written = r["path"].as_str().filter(|p| !p.is_empty()).ok_or("the export wrote no file")?.to_string();
