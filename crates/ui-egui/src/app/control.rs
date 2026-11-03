@@ -9,7 +9,9 @@ impl PhotocraftApp {
 
     pub(crate) fn drain_control(&mut self, ctx: &egui::Context) {
         let Some(rx) = self.control_rx.take() else { return };
+        let mut handled = false;
         while let Ok(req) = rx.try_recv() {
+            handled = true;
             let reply = req.reply.clone();
             if req.deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) || !req.dispatch.start() {
                 let _ = reply.send(serde_json::json!({"ok": false, "error": crate::control::expired_error()}));
@@ -35,5 +37,10 @@ impl PhotocraftApp {
             self.sync_mask_targets();
         }
         self.control_rx = Some(rx);
+        // A request can change what this pass already reconciled (an engine command closing a
+        // document, say): one more pass shows it on platforms that paint only on demand.
+        if handled {
+            ctx.request_repaint();
+        }
     }
 }

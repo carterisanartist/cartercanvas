@@ -21,10 +21,13 @@ pub fn start(port: u16, token: String, ctx: egui::Context) -> Receiver<ControlRe
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
+            // the log as well as stderr: the iOS app's stderr goes nowhere a person can read
+            log::error!("control server failed to bind 127.0.0.1:{port}: {e}");
             eprintln!("photocraft: control server failed to bind 127.0.0.1:{port}: {e}");
             return rx;
         }
     };
+    log::info!("control server listening on {}", listening_addr(&listener, port));
     eprintln!("photocraft: control server listening on {}", listening_addr(&listener, port));
     std::thread::spawn(move || {
         let limiter = ConnectionLimiter::new(MAX_CONNECTIONS);

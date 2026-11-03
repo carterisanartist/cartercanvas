@@ -48,12 +48,32 @@ pub fn invoke(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, params: Va
     if crate::discard_ui::intercept(app, id, &params) {
         return Ok(Value::Null);
     }
+    let step = crate::panels::phone(app).then(|| history_step(app, id)).flatten();
     let r = invoke_unguarded(app, ctx, id, params)?;
+    if let Some(step) = step
+        && r == json!(true)
+    {
+        app.ui.status = step;
+        app.ui.status_error = false;
+    }
     // The palette's empty-query list (UI-217-7); opening the palette isn't a command to recall.
     if id != "edit.search" {
         crate::palette::note_recent(ctx, id);
     }
     Ok(r)
+}
+
+/// What Undo or Redo is about to step over, as the phone's message chip says it ("Undo Brush
+/// Tool"). A phone undoes with a two-finger tap and has no History panel on screen, so without it
+/// nothing says whether the tap worked or what it took back.
+fn history_step(app: &PhotocraftApp, id: &str) -> Option<String> {
+    let history = &app.session.active()?.history;
+    let lang = crate::i18n::current();
+    match id {
+        "edit.undo" => Some(format!("{} {}", crate::i18n::tr(lang, "Undo"), history.undo_label()?)),
+        "edit.redo" => Some(format!("{} {}", crate::i18n::tr(lang, "Redo"), history.redo_label()?)),
+        _ => None,
+    }
 }
 
 /// [`invoke`] without the unsaved-changes prompt, for once the user has already answered it.
@@ -210,6 +230,24 @@ fn invoke_file_commands(app: &mut PhotocraftApp, ctx: &egui::Context, id: &str, 
             } else {
                 app.open_dialog_file()
             }
+        }
+        "file.openFromPhotos" => app.open_from_photos(),
+        "file.placeFromPhotos" => {
+            // Place Embedded with a picture from the photo library: a new layer in Free Transform.
+            if app.ui.transform.is_some() {
+                return Err("Commit or cancel the transform first".into());
+            }
+            let doc = app.active_doc_id()?;
+            let ctx = ctx.clone();
+            app.pick_photo_bytes(move |app, name, bytes| {
+                if app.ui.transform.is_some() {
+                    return Err("Commit or cancel the transform first".into());
+                }
+                app.refocus(doc)?;
+                let result = app.place_bytes(&name, bytes, None)?;
+                crate::transform_tool::begin_placed(app, &ctx)?;
+                Ok(result)
+            })
         }
         "file.import.videoFramesToLayers" if params.get("path").and_then(Value::as_str).is_none() => {
             app.ask_folder(|app, path| app.run("file.import.videoFramesToLayers", json!({"path": path})).map_err(|e| e.to_string()))
@@ -454,6 +492,7 @@ fn invoke_export_command(app: &mut PhotocraftApp, id: &str, params: &Value) -> R
         "file.export.exportAs" => Some(Ok(json!({"dialog": crate::export_dialog::open(app)?}))),
         "file.export.quickExportAsPng" => Some(crate::export_dialog::quick_export_png(app)),
         "file.share" => Some(crate::export_dialog::share(app)),
+        "file.saveToPhotos" => Some(crate::export_dialog::save_to_photos(app)),
         "file.export.renderVideo" if params.get("dir").is_none() => {
             #[cfg(target_arch = "wasm32")]
             {

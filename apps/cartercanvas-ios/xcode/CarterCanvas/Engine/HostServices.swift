@@ -6,10 +6,12 @@ import UniformTypeIdentifiers
 /// links and the share sheet. Engine callbacks arrive on the main thread from inside `cc_*` calls,
 /// so anything that calls the engine back is deferred to the next main-queue turn.
 final class HostServices: NSObject {
-    private weak var controller: EngineViewController?
+    private(set) weak var controller: EngineViewController?
     /// Security-scoped URLs (picked files and folders) kept open so saves can write back.
     private var accessed: [String: URL] = [:]
     private var pendingPickers: [ObjectIdentifier: (id: UInt64, kind: UInt32)] = [:]
+    /// Photo pickers waiting for their answer (`PhotoLibrary.swift`).
+    var photoPickers: [ObjectIdentifier: PhotoRequest] = [:]
     private let impact = UIImpactFeedbackGenerator(style: .light)
     private let notify = UINotificationFeedbackGenerator()
     private static let bookmarksKey = "cartercanvas.folderBookmarks"
@@ -53,6 +55,12 @@ final class HostServices: NSObject {
             let file = String(cString: path)
             let services = HostServices.of(ud)
             DispatchQueue.main.async { services?.share(path: file) }
+        }
+        c.save_to_photos = { ud, path in
+            guard let path else { return }
+            let file = String(cString: path)
+            let services = HostServices.of(ud)
+            DispatchQueue.main.async { services?.saveToPhotos(path: file) }
         }
         c.request_paste = { ud in
             let services = HostServices.of(ud)
@@ -107,7 +115,7 @@ final class HostServices: NSObject {
 
     // MARK: File dialogs
 
-    private func answer(id: UInt64, kind: UInt32, paths: [String]?) {
+    func answer(id: UInt64, kind: UInt32, paths: [String]?) {
         DispatchQueue.main.async { [weak self] in
             guard let engine = self?.controller?.engine else { return }
             if let paths, let data = try? JSONSerialization.data(withJSONObject: paths), let json = String(data: data, encoding: .utf8) {
@@ -127,6 +135,10 @@ final class HostServices: NSObject {
                 self.saveSheet(id: id, request: request)
             case Int(CC_DIALOG_FOLDER):
                 self.picker(id: id, kind: kind, types: [.folder], multiple: false)
+            case Int(CC_DIALOG_PHOTOS_ONE), Int(CC_DIALOG_PHOTOS_MANY):
+                let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+                let folder = (request["folder"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? documents.appendingPathComponent("Photos", isDirectory: true)
+                self.photosPicker(id: id, kind: kind, folder: folder)
             default:
                 let extensions = request["extensions"] as? [String] ?? []
                 self.picker(id: id, kind: kind, types: Self.contentTypes(extensions), multiple: Int(kind) == Int(CC_DIALOG_OPEN_MANY))
@@ -154,7 +166,7 @@ final class HostServices: NSObject {
         presenter.present(picker, animated: true)
     }
 
-    private func failDialog(id: UInt64, message: String) {
+    func failDialog(id: UInt64, message: String) {
         DispatchQueue.main.async { [weak self] in
             guard let engine = self?.controller?.engine else { return }
             cc_file_dialog_failed(engine, id, message)
@@ -243,7 +255,7 @@ final class HostServices: NSObject {
         presenter.present(alert, animated: true)
     }
 
-    private func topController() -> UIViewController? {
+    func topController() -> UIViewController? {
         var top: UIViewController? = controller
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
         return top
@@ -257,7 +269,7 @@ final class HostServices: NSObject {
         return true
     }
 
-    private func haptic(_ kind: UInt32) {
+    func haptic(_ kind: UInt32) {
         switch Int(kind) {
         case Int(CC_HAPTIC_SUCCESS): notify.notificationOccurred(.success)
         case Int(CC_HAPTIC_WARNING): notify.notificationOccurred(.warning)

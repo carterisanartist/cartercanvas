@@ -1132,11 +1132,50 @@ pub fn share(app: &mut PhotocraftApp) -> Result<Value, String> {
     Ok(r)
 }
 
+/// File › Save to Photos: the active document as a picture in the device's photo library. JPEG
+/// when that is the Quick Export format, PNG otherwise (the library takes neither PSD nor EXR, and
+/// PNG keeps transparency); the quality, metadata and colour space are Quick Export's. The
+/// platform reports when the library has it.
+pub fn save_to_photos(app: &mut PhotocraftApp) -> Result<Value, String> {
+    if app.services.save_to_photos.is_none() {
+        return Err("this device has no photo library".into());
+    }
+    let st = app.session.active().ok_or("no document")?;
+    let stem = st.doc.name.rsplit_once('.').map_or(st.doc.name.as_str(), |(a, _)| a);
+    let stem = if stem.trim().trim_matches('.').is_empty() { "Untitled".to_string() } else { export_name(stem) };
+    let format = photos_format(app.session.prefs().export.quick_export_format);
+    // Not the share folder: the library copies the file only once the user has answered its
+    // permission prompt, and a Share in the meantime would empty that folder.
+    let path = private_dir("Photos")?.join(format!("{stem}.{format}"));
+    let r = app.run("file.export.quickExport", json!({"path": path.to_string_lossy()}))?;
+    let written = r["path"].as_str().filter(|p| !p.is_empty()).ok_or("the export wrote no file")?.to_string();
+    let save = app.services.save_to_photos.as_ref().ok_or("this device has no photo library")?;
+    save(&written)?;
+    let template = "Saving {name} to Photos…";
+    app.ui.status = crate::i18n::fmt(tl!(template), &[("name", crate::file_open::display_name(&written).as_str())]);
+    app.ui.status_error = false;
+    Ok(r)
+}
+
+/// The file type Save to Photos writes for Quick Export format `format`.
+fn photos_format(format: photocraft_engine::prefs::QuickExportFormat) -> &'static str {
+    use photocraft_engine::prefs::QuickExportFormat;
+    match format {
+        QuickExportFormat::Jpg => "jpg",
+        QuickExportFormat::Png | QuickExportFormat::Gif | QuickExportFormat::Webp | QuickExportFormat::Exr => "png",
+    }
+}
+
 /// An empty private folder for the next shared file: an earlier share's file is gone by now (the
 /// share sheet copies what it sends), so the folder never grows.
-#[cfg(not(target_arch = "wasm32"))]
 fn share_dir() -> Result<std::path::PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("{} Share", crate::i18n::product_name()));
+    private_dir("Share")
+}
+
+/// An empty private folder `{product} {purpose}` in the temporary folder (see [`share_dir`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn private_dir(purpose: &str) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("{} {purpose}", crate::i18n::product_name()));
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             if entry.file_type().is_ok_and(|t| t.is_file()) {
@@ -1149,7 +1188,7 @@ fn share_dir() -> Result<std::path::PathBuf, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn share_dir() -> Result<std::path::PathBuf, String> {
+fn private_dir(_purpose: &str) -> Result<std::path::PathBuf, String> {
     Err("sharing isn't available in the browser".into())
 }
 

@@ -1382,6 +1382,99 @@ fn phone_start_screen_fits_and_drops_keyboard_hints() {
     }
 }
 
+/// With a photo library, the phone's Home screen leads with Choose a Photo (which asks the
+/// library, not Files), keeps Files and New Canvas beside it, and lists recent work as
+/// pictures; a tall stack of recents scrolls instead of clipping.
+#[test]
+fn photo_library_home_leads_with_photos_and_lists_recents_as_pictures() {
+    use egui_kittest::kittest::Queryable;
+    let (show, asked) = crate::file_dialog::fake(vec![None, None]);
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services { photos: true, file_dialog: Some(show), ..Default::default() });
+    app.ui.compact = true;
+    for i in 0..9 {
+        app.push_recent(&format!("/tmp/photocraft-home/IMG_{i:04}.HEIC"));
+    }
+    let (width, height) = (390.0, 640.0);
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(width, height)).build_ui_state(
+        |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+            if *ready {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| document_area(app, ui));
+            }
+        },
+        (app, false),
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::default());
+    h.state_mut().1 = true;
+    h.run_steps(4);
+    for label in ["Choose a Photo", "Files", "New Canvas", "IMG_0000.HEIC"] {
+        let r = h.get_by_label(label).rect();
+        assert!(r.left() >= -0.5 && r.right() <= width + 0.5 && r.top() >= 0.0, "`{label}` is on screen: {r:?}");
+    }
+    assert!(h.query_by_label_contains("New document").is_none() && h.query_by_label("Open…").is_none(), "the desktop pair is replaced");
+    assert!(h.query_by_label_contains("Get Support").is_none() && h.query_by_label_contains("Join us on Discord").is_none(), "no big support button");
+    let first = h.get_by_label("IMG_0000.HEIC").rect();
+    let second = h.get_by_label("IMG_0001.HEIC").rect();
+    assert!((first.top() - second.top()).abs() < 0.5 && (second.left() > first.right() || first.left() > second.right()), "recents share a row: {first:?} {second:?}");
+    assert!(first.width() >= 96.0, "a picture is big enough to tap: {first:?}");
+    let poll = |h: &mut egui_kittest::Harness<'_, (PhotocraftApp, bool)>| {
+        let ctx = h.ctx.clone();
+        h.state_mut().0.poll_file_dialog(&ctx, None);
+    };
+    h.get_by_label("Choose a Photo").click();
+    h.run_steps(2);
+    poll(&mut h);
+    assert_eq!(asked.borrow().first(), Some(&crate::file_dialog::FileDialogRequest::Photos { multiple: true }), "the photo library, not Files");
+    h.get_by_label("Files").click();
+    h.run_steps(2);
+    poll(&mut h);
+    assert!(matches!(asked.borrow().get(1), Some(crate::file_dialog::FileDialogRequest::Open { .. })), "{:?}", asked.borrow());
+    h.get_by_label("New Canvas").click();
+    h.run_steps(2);
+    assert!(h.state().0.ui.dialogs.iter().any(|d| d.kind == crate::state::DialogKind::NewDocument), "New Canvas opens New Document");
+}
+
+/// Tapping the picture of a file that was deleted takes it off Recent and says so, instead of
+/// failing with a path the user never saw.
+#[test]
+fn a_deleted_recent_file_is_taken_off_the_touch_home_screen() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services { photos: true, ..Default::default() });
+    app.ui.compact = true;
+    app.push_recent("/tmp/photocraft-home-gone/IMG_9999.HEIC");
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(390.0, 760.0)).build_ui_state(
+        |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+            if *ready {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| document_area(app, ui));
+            }
+        },
+        (app, false),
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::default());
+    h.state_mut().1 = true;
+    h.run_steps(3);
+    h.get_by_label("IMG_9999.HEIC").click();
+    h.run_steps(3);
+    let app = &h.state().0;
+    assert!(app.ui.recent_files.is_empty(), "taken off Recent");
+    assert!(app.ui.status.contains("IMG_9999.HEIC is no longer on this device") && app.ui.status_error, "{}", app.ui.status);
+    assert!(h.query_by_label("IMG_9999.HEIC").is_none());
+}
+
+#[test]
+fn recent_pictures_fill_their_squares_without_stretching() {
+    let wide = super::home_touch::cover_uv(egui::vec2(400.0, 200.0));
+    assert_eq!((wide.min.x, wide.max.x, wide.min.y, wide.max.y), (0.25, 0.75, 0.0, 1.0));
+    let tall = super::home_touch::cover_uv(egui::vec2(100.0, 400.0));
+    assert_eq!((tall.min.x, tall.max.x, tall.min.y, tall.max.y), (0.0, 1.0, 0.375, 0.625));
+    let square = super::home_touch::cover_uv(egui::vec2(0.0, 0.0));
+    assert_eq!(square, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), "a degenerate size shows it all");
+    for width in [200.0, 358.0, 488.0, 520.0] {
+        let (cols, side) = super::home_touch::grid(width);
+        assert!((2..=4).contains(&cols), "{width}: {cols}");
+        assert!(side * cols as f32 + 12.0 * (cols as f32 - 1.0) <= width + 0.01, "{width}: the row fits");
+    }
+}
+
 /// The Home title shrinks, then moves its byline below, rather than running off a narrow card.
 #[test]
 fn home_title_fits_any_card_width() {

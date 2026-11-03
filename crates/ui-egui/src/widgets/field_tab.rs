@@ -30,6 +30,13 @@ pub fn focus(ctx: &Context, id: Id) {
     ctx.data_mut(|d| d.insert_temp(pending_id(), Some(id)));
 }
 
+/// Whether a dialog opens with the caret in its first field (Photoshop's New Document, New
+/// Layer…). Not on a touch screen: a focused field raises the on-screen keyboard, which would
+/// cover half the dialog before the user chose to type anything.
+pub fn opens_focused(ctx: &Context) -> bool {
+    !crate::theme::touch(ctx)
+}
+
 /// Tab (+1) or ⇧Tab (−1) pressed this frame, taken from the input so nothing else acts on it;
 /// 0 when neither was. Also applies a pending [`focus`]. Call before the dialog is laid out.
 pub fn take_step(ctx: &Context) -> i32 {

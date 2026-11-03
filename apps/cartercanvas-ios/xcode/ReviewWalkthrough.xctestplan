@@ -1,0 +1,28 @@
+{
+  "configurations" : [
+    {
+      "id" : "8D2E4A61-3B7C-4F19-A5D2-6E0B9C3F7A12",
+      "name" : "Review recording",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "preferredScreenCaptureFormat" : "video",
+    "uiTestingScreenshotsLifetime" : "keepAlways"
+  },
+  "testTargets" : [
+    {
+      "selectedTests" : [
+        "ReviewWalkthroughTests\/testAppReviewWalkthrough()"
+      ],
+      "target" : {
+        "containerPath" : "container:CarterCanvas.xcodeproj",
+        "identifier" : "1E467947A0B89A739E75EEF4",
+        "name" : "CarterCanvasUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

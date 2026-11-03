@@ -83,8 +83,10 @@ pub fn body(ui: &mut egui::Ui, f: &mut Map<String, Value>) {
         }
         // Photoshop opens on the name, selected, so typing replaces it.
         if !ui.is_sizing_pass() && !flag(f, "__nameFocused") {
-            field.request_focus();
-            crate::field_tab::select_all(ui.ctx(), field.id, &name);
+            if crate::field_tab::opens_focused(ui.ctx()) {
+                field.request_focus();
+                crate::field_tab::select_all(ui.ctx(), field.id, &name);
+            }
             f.insert("__nameFocused".into(), json!(true));
         }
     });

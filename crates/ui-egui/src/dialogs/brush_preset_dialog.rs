@@ -100,7 +100,9 @@ pub fn body(app: &PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<String, Value>, 
                 let r = widgets::text_field(ui, id, &mut text, "", 220.0, false).accessible_name(tl!("Name:"));
                 // Photoshop opens on the name, all of it selected, so typing replaces it.
                 let once = id.with("focused");
-                if !ui.ctx().data(|d| d.get_temp::<bool>(once).unwrap_or(false)) {
+                if !crate::field_tab::opens_focused(ui.ctx()) {
+                    ui.ctx().data_mut(|d| d.insert_temp(once, true));
+                } else if !ui.ctx().data(|d| d.get_temp::<bool>(once).unwrap_or(false)) {
                     r.request_focus();
                     if egui::TextEdit::load_state(ui.ctx(), id).is_some() {
                         crate::field_tab::select_all(ui.ctx(), id, &text);
@@ -136,7 +138,7 @@ pub fn body(app: &PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<String, Value>, 
             }
         });
     });
-    if outcome.is_none() && interactive && problem(app, f).is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+    if outcome.is_none() && interactive && problem(app, f).is_none() && crate::dialogs::enter_confirms(ui) {
         outcome = Some(true);
     }
     outcome

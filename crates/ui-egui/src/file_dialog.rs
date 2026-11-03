@@ -31,6 +31,9 @@ pub enum FileDialogRequest {
     Folder { initial_dir: Option<String> },
     /// Where to write, starting from `suggested` (a file name, or the document's own path).
     Save { suggested: String },
+    /// Pictures from the device's photo library (iPhone and iPad, [`crate::Services::photos`]):
+    /// the host copies the originals into the app's files and answers their paths.
+    Photos { multiple: bool },
 }
 
 /// The user's choice (a cancelled dialog answers `None`).
@@ -118,6 +121,7 @@ impl PhotocraftApp {
             FileDialogRequest::Open { .. } => "open",
             FileDialogRequest::Folder { .. } => "folder",
             FileDialogRequest::Save { .. } => "save",
+            FileDialogRequest::Photos { .. } => "photos",
         };
         let then: Then = Box::new(move |app, answer| match answer {
             None => Err(CANCELLED.into()),
@@ -254,6 +258,32 @@ impl PhotocraftApp {
                 FileDialogAnswer::SaveTo(_) | FileDialogAnswer::Unavailable(_) => return Err(UNEXPECTED.into()),
             }
             Ok(Value::Null)
+        })
+    }
+
+    /// File › Open from Photos…: opens each chosen picture from the photo library as a document.
+    pub fn open_from_photos(&mut self) -> Result<Value, String> {
+        if !self.services.photos {
+            return Err("this device has no photo library".into());
+        }
+        self.ask_file(FileDialogRequest::Photos { multiple: true }, |app, answer| match answer {
+            FileDialogAnswer::Paths(paths) => {
+                app.open_paths(&paths);
+                Ok(Value::Null)
+            }
+            _ => Err(UNEXPECTED.into()),
+        })
+    }
+
+    /// One picture from the photo library for a command that reads a file (Place from
+    /// Photos…): `then` gets its name and bytes, like [`Self::pick_file_bytes`].
+    pub(crate) fn pick_photo_bytes(&mut self, then: impl FnOnce(&mut Self, String, Vec<u8>) -> Result<Value, String> + 'static) -> Result<Value, String> {
+        if !self.services.photos {
+            return Err("this device has no photo library".into());
+        }
+        self.ask_file(FileDialogRequest::Photos { multiple: false }, move |app, answer| {
+            let (name, bytes) = read_picked(answer)?;
+            then(app, name, bytes)
         })
     }
 

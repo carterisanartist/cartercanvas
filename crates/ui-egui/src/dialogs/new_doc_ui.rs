@@ -666,7 +666,9 @@ pub fn body(app: &mut crate::PhotocraftApp, ui: &mut egui::Ui, f: &mut Map<Strin
             // straight on to Width. (`__focused` marks that this instance has had its turn.)
             if !f.contains_key("__focused") {
                 f.insert("__focused".into(), json!(true));
-                crate::field_tab::focus(ui.ctx(), r.id);
+                if crate::field_tab::opens_focused(ui.ctx()) {
+                    crate::field_tab::focus(ui.ctx(), r.id);
+                }
             }
             if r.gained_focus() {
                 crate::field_tab::select_all(ui.ctx(), r.id, &name);

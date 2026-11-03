@@ -33,6 +33,10 @@ pub const SHELL_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("file.export.quickExportAsPng", "Quick Export as PNG", &["File", "Export"], None),
     // The OS share sheet (iPhone and iPad), in the Quick Export format.
     ("file.share", "Share…", &["File"], None),
+    // The device's photo library (iPhone and iPad).
+    ("file.openFromPhotos", "Open from Photos…", &["File"], None),
+    ("file.placeFromPhotos", "Place from Photos…", &["File"], None),
+    ("file.saveToPhotos", "Save to Photos", &["File"], None),
     ("edit.transform.scale", "Scale", &["Edit", "Transform"], None),
     ("edit.transform.rotate", "Rotate", &["Edit", "Transform"], None),
     ("edit.transform.skew", "Skew", &["Edit", "Transform"], None),

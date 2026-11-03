@@ -206,6 +206,11 @@ fn show_file_dialog(request: FileDialogRequest, parent: Option<&eframe::Frame>, 
         dialog = dialog.set_parent(parent);
     }
     let answer: Pin<Box<dyn Future<Output = Option<FileDialogAnswer>> + Send>> = match request {
+        // The desktop has no photo library service (`Services::photos` is off), so nothing asks.
+        FileDialogRequest::Photos { .. } => {
+            reply.send(Some(FileDialogAnswer::Unavailable("This computer has no photo library to pick from; use File › Open….".into())));
+            return;
+        }
         FileDialogRequest::Open { multiple, initial_dir, extensions } => {
             if let Some(dir) = initial_dir {
                 dialog = dialog.set_directory(dir);

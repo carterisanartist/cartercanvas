@@ -23,6 +23,8 @@ enum {
     CC_DIALOG_OPEN_MANY = 1,
     CC_DIALOG_FOLDER = 2,
     CC_DIALOG_SAVE = 3,
+    CC_DIALOG_PHOTOS_ONE = 4,   // pictures from the photo library, copied into json's "folder"
+    CC_DIALOG_PHOTOS_MANY = 5,
 };
 
 /// `cc_frame` result bits.
@@ -48,6 +50,7 @@ enum {
     CC_KEYBOARD_HIDDEN = 0,
     CC_KEYBOARD_TEXT = 1,
     CC_KEYBOARD_NUMBERS = 2,   // a value field: numbers, units and sums
+    CC_KEYBOARD_LINES = 3,     // text where Return starts a new line (type on the canvas)
 };
 
 /// Haptic kinds (`haptic`).
@@ -75,7 +78,8 @@ typedef struct CCTouch {
 typedef struct CCHostCallbacks {
     void *user_data;
     /// Show a document picker. `json`: {"extensions":[…]|null,"initialDir":…} for open/folder,
-    /// {"suggested":name,"folder":path,"documents":path} for save. Answer later with
+    /// {"suggested":name,"folder":path,"documents":path} for save, {"folder":path} for the photo
+    /// library (copy the picked originals there and answer their paths). Answer later with
     /// `cc_file_dialog_answer` (or `cc_file_dialog_failed`) and the same `request_id`.
     void (*file_dialog)(void *user_data, uint64_t request_id, uint32_t kind, const char *json);
     bool (*open_url)(void *user_data, const char *url);
@@ -90,6 +94,8 @@ typedef struct CCHostCallbacks {
     void (*share_file)(void *user_data, const char *path);
     /// A text field wants the pasteboard text: answer with `cc_paste`.
     void (*request_paste)(void *user_data);
+    /// Add a picture file to the photo library; report the outcome with `cc_notice`.
+    void (*save_to_photos)(void *user_data, const char *path);
 } CCHostCallbacks;
 
 /// Start the engine on `metal_layer` (a CAMetalLayer, unretained; it must outlive the app).
@@ -115,12 +121,17 @@ void cc_modifiers(CCApp *app, uint32_t modifier_flags);
 bool cc_key(CCApp *app, uint32_t hid_usage, bool pressed, uint32_t modifier_flags, bool repeat, const char *text);
 void cc_text(CCApp *app, const char *text);
 void cc_delete_backward(CCApp *app);
+/// The system hid the keyboard by itself (the iPad's hide-keyboard key, a hardware keyboard
+/// attaching): the engine lets go of the field, and a later tap on it shows the keyboard again.
+void cc_keyboard_hidden(CCApp *app);
 void cc_paste(CCApp *app, const char *text);
 
 /// `paths_json`: a JSON array of paths, or NULL when the user cancelled.
 void cc_file_dialog_answer(CCApp *app, uint64_t request_id, uint32_t kind, const char *paths_json);
 void cc_file_dialog_failed(CCApp *app, uint64_t request_id, const char *message);
 void cc_open_paths(CCApp *app, const char *paths_json);
+/// A message for the user from the host (Save to Photos finished, or why it couldn't).
+void cc_notice(CCApp *app, bool ok, const char *text);
 void cc_image_sink_put(void *sink, uint32_t width, uint32_t height, const uint8_t *rgba, size_t len);
 
 void cc_set_focused(CCApp *app, bool focused);

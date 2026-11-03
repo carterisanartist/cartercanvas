@@ -98,8 +98,17 @@ pub struct ListLayout {
 /// The Brushes tab's list.
 pub const PANEL_LIST: ListLayout = ListLayout { id: "brush-presets", max_height: 400.0, cell: 52.0, indent: 20.0, cards: false };
 
+/// Room under the list in a floating Brush Settings window: the preset count and buttons, the
+/// window's margin and a gap above the screen's foot (points).
+const FLOATING_FOOTER: f32 = 64.0;
+
+/// The list's height: the room a docked panel gives it, or in a floating window the room down to
+/// the screen's foot. A floating window sizes itself to its content, so its own room grows a row
+/// every frame after it opens until the screen pushes it up, moving the rows under the pointer.
 fn responsive_list_layout(ui: &egui::Ui) -> ListLayout {
-    let height = ui.available_height().clamp(180.0, 640.0);
+    let floating = ui.layer_id().order != egui::Order::Background;
+    let room = if floating { ui.ctx().content_rect().bottom() - ui.cursor().top() - FLOATING_FOOTER } else { ui.available_height() };
+    let height = if room.is_finite() { room.clamp(180.0, 640.0) } else { PANEL_LIST.max_height };
     ListLayout { max_height: height, ..PANEL_LIST }
 }
 

@@ -215,6 +215,22 @@ fn the_zoom_chip_fits_the_image_and_gives_way_to_the_sheet() {
     assert!(!layer_shown(&ctx, "phone-zoom-chip"), "the sheet covers the canvas's foot");
 }
 
+/// On the Home screen (no document laid out a canvas yet) a long error wraps inside the screen
+/// above the tabs, rather than running off the edge from the 800 × 600 default canvas rect.
+#[test]
+fn a_long_message_on_the_home_screen_wraps_inside_the_screen() {
+    let mut app = app();
+    let ctx = context();
+    app.ui.status = "command `file.closeAll` is not available right now: no document open. Open a photo or create a new canvas first, then try again.".into();
+    app.ui.status_error = true;
+    frame(&mut app, &ctx, 0.0, vec![]);
+    frame(&mut app, &ctx, 0.1, vec![]);
+    let chip = ctx.memory(|m| m.area_rect(egui::Id::unique("phone-message-chip"))).expect("message chip");
+    assert!(chip.left() >= 0.0 && chip.right() <= SCREEN.x, "inside the {}-point screen: {chip:?}", SCREEN.x);
+    assert!(chip.bottom() <= SCREEN.y - phone_bars_height() + 0.5, "above the phone's bottom bars: {chip:?}");
+    assert!(chip.height() > 30.0, "wrapped onto more lines: {chip:?}");
+}
+
 #[test]
 fn status_messages_show_for_a_while_and_a_tap_dismisses_them() {
     let mut app = app();
@@ -263,4 +279,30 @@ fn the_sheet_lifts_the_image_above_it_and_closing_it_puts_it_back() {
     let view = h.state().ui.views[0].clone();
     assert_eq!(view.sheet_lift, 0.0);
     assert!((view.center[0] - before[0]).abs() < 1e-3 && (view.center[1] - before[1]).abs() < 1e-3, "{before:?} → {:?}", view.center);
+}
+
+/// Home over an open document (the touch bar's Home button) is the Home Screen, not the editor:
+/// no tool strip, panel tabs or zoom chip, as with nothing open. Back at the document they return.
+#[test]
+fn home_over_an_open_document_hides_the_tools_and_the_zoom_chip() {
+    let mut s = photocraft_engine::Session::new();
+    s.execute("file.new", serde_json::json!({"width": 400, "height": 300})).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(440.0, 900.0)).with_max_steps(64).build_eframe(|cc| {
+        PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        let mut app = PhotocraftApp::new(s, crate::Services::default());
+        app.set_compact(true);
+        app.ui.touch = true;
+        app
+    });
+    h.run_steps(6);
+    assert!(!strip_buttons(&h.ctx).is_empty() && layer_shown(&h.ctx, "phone-zoom-chip"), "the editor shows its tools");
+    h.state_mut().ui.chrome.home = Some(1);
+    h.run_steps(6);
+    assert!(home_over_documents(h.state_mut()));
+    assert!(strip_buttons(&h.ctx).is_empty(), "no tool strip on Home");
+    assert!(!layer_shown(&h.ctx, "phone-zoom-chip"), "no zoom chip on Home");
+    assert_eq!(h.state().session.documents().len(), 1, "the document stays open behind Home");
+    h.state_mut().ui.chrome.home = None;
+    h.run_steps(6);
+    assert!(!strip_buttons(&h.ctx).is_empty() && layer_shown(&h.ctx, "phone-zoom-chip"), "back at the document");
 }

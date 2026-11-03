@@ -32,6 +32,9 @@ final class EngineViewController: UIViewController {
         canvasView.engine = { [weak self] in self?.engine }
         keyInput.engine = { [weak self] in self?.engine }
         keyInput.presses = { [weak self] presses, down in self?.handlePresses(presses, down: down) ?? presses }
+        keyInput.dismissedBySystem = { [weak self] in
+            if let engine = self?.engine { cc_keyboard_hidden(engine) }
+        }
         keyInput.isUserInteractionEnabled = false
         canvasView.addSubview(keyInput)
         canvasView.addInteraction(UIDropInteraction(delegate: self))
@@ -178,17 +181,29 @@ final class EngineViewController: UIViewController {
     /// Shows the keyboard a focused field wants (`CC_KEYBOARD_*`), or hides it. A value field
     /// opens on numbers and punctuation: digits, minus, the decimal point and `%`, with letters
     /// one tap away for units (`2in`).
+    /// Type on the canvas (`CC_KEYBOARD_LINES`) gets a Return key that starts a new line; every
+    /// other field gets Done, which finishes it and puts the keyboard away.
     func setKeyboard(_ keyboard: UInt32) {
         guard keyboard != UInt32(CC_KEYBOARD_HIDDEN) else {
-            if keyInput.isFirstResponder { becomeFirstResponder() }
+            if keyInput.isFirstResponder {
+                keyInput.hidingOnRequest = true
+                becomeFirstResponder()
+                keyInput.hidingOnRequest = false
+            }
             return
         }
         let type: UIKeyboardType = keyboard == UInt32(CC_KEYBOARD_NUMBERS) ? .numbersAndPunctuation : .default
-        if keyInput.keyboardType != type {
+        let returnKey: UIReturnKeyType = keyboard == UInt32(CC_KEYBOARD_LINES) ? .default : .done
+        if keyInput.keyboardType != type || keyInput.returnKeyType != returnKey {
             keyInput.keyboardType = type
+            keyInput.returnKeyType = returnKey
             if keyInput.isFirstResponder { keyInput.reloadInputViews() }
         }
-        if !keyInput.isFirstResponder { keyInput.becomeFirstResponder() }
+        // Another screen (a picker, the share sheet) can refuse the keyboard: the engine lets go of
+        // the field, so tapping it again asks once more instead of waiting on a keyboard that never came.
+        if !keyInput.isFirstResponder && !keyInput.becomeFirstResponder(), let engine {
+            cc_keyboard_hidden(engine)
+        }
     }
 
     @objc private func keyboardFrameChanged(_ note: Notification) {

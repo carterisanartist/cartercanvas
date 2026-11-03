@@ -2052,3 +2052,25 @@ fn ui_set_mask_target_ends_a_filter_mask_view() {
     let photocraft_doc::LayerContent::Smart(sm) = &l.content else { panic!("smart object") };
     assert_eq!(sm.filter_mask.as_ref().unwrap().value(20, 20), 1.0, "not into the filter mask");
 }
+
+/// A handled request asks for another pass, so a host that paints only on demand (iOS) shows
+/// what an engine command changed after this pass had already reconciled the views; an idle
+/// channel asks for nothing.
+#[test]
+fn a_handled_request_asks_for_another_pass_and_an_idle_channel_does_not() {
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ctx = egui::Context::default();
+    let seen = asked.clone();
+    ctx.set_request_repaint_callback(move |_| {
+        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()).with_control(rx);
+    app.drain_control(&ctx);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing to show");
+    let (req, reply) = ControlRequest::new("engine.execute", json!({"command": "file.new", "params": {"width": 8, "height": 8}}));
+    tx.send(req).unwrap();
+    app.drain_control(&ctx);
+    assert_eq!(reply.try_recv().unwrap()["ok"], true);
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst) >= 1, "another pass is requested");
+}

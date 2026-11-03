@@ -71,6 +71,11 @@ pub struct Host {
     dialogs: PendingDialogs,
     inbox: OsInbox,
     keyboard: Keyboard,
+    /// The widget that owned the keyboard last frame.
+    ime_owner: Option<egui::Id>,
+    /// A field the system hid the keyboard from ([`Host::keyboard_hidden`]); the keyboard stays
+    /// down for it until the next tap.
+    held_off: Option<egui::Id>,
     focused: bool,
     surface_lost: bool,
     /// Screenshot requests waiting for a frame that could be drawn.
@@ -120,6 +125,7 @@ impl Host {
         photocraft_ui_egui::theme::set_auto_zoom(touch_zoom(viewport.size_points()));
         PhotocraftApp::setup_context(&ctx, ThemeKind::Carterware);
         let mut app = PhotocraftApp::new(Session::new(), services);
+        crate::defaults::apply(&mut app, &dirs.config);
         app.background_jobs = true;
         app.set_theme(&ctx, ThemeKind::Carterware);
         app.set_touch(&ctx, true);
@@ -151,6 +157,8 @@ impl Host {
             dialogs,
             inbox,
             keyboard: Keyboard::Hidden,
+            ime_owner: None,
+            held_off: None,
             focused: true,
             surface_lost: false,
             screenshots: Vec::new(),
@@ -187,6 +195,34 @@ impl Host {
 
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
+        self.needs_frame = true;
+    }
+
+    /// The system hid the on-screen keyboard by itself (the iPad's hide-keyboard key, another
+    /// screen taking the keyboard, a hardware keyboard attaching). A focused field lets go, so its
+    /// value commits and a later tap on it shows the keyboard again; type on the canvas keeps its
+    /// caret and gets the keyboard back on the next tap.
+    pub fn keyboard_hidden(&mut self) {
+        if self.keyboard == Keyboard::Hidden {
+            return;
+        }
+        self.keyboard = Keyboard::Hidden;
+        self.held_off = self.ime_owner;
+        self.ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        self.ctx.request_repaint();
+        self.needs_frame = true;
+    }
+
+    /// A message from the host for the status line (the phone's message chip): Save to Photos
+    /// finished, or why it couldn't.
+    pub fn notice(&mut self, ok: bool, text: String) {
+        self.app.ui.status = text;
+        self.app.ui.status_error = !ok;
+        self.ctx.request_repaint();
         self.needs_frame = true;
     }
 
@@ -261,6 +297,9 @@ impl Host {
         }
         let epoch = *self.epoch.get_or_insert(timestamp);
         let mut raw = self.raw_input(timestamp, timestamp - epoch);
+        if raw.events.iter().any(is_press) {
+            self.held_off = None;
+        }
         self.app.raw_input_hook(&self.ctx, &mut raw);
         let ctx = self.ctx.clone();
         let (app, frame) = (&mut self.app, &mut self.frame);
@@ -354,7 +393,14 @@ impl Host {
                 egui::OutputCommand::TextSelectionSettled(_) => {}
             }
         }
-        let keyboard = keyboard_for(out.ime.is_some(), photocraft_ui_egui::field_wheel::numeric_focus(&self.ctx));
+        let ime = out.ime.as_ref();
+        self.ime_owner = ime.map(|i| i.owner);
+        if self.held_off.is_some() && self.held_off != self.ime_owner {
+            self.held_off = None;
+        }
+        let wants = ime.is_some() && self.held_off.is_none();
+        let lines = ime.is_some_and(|i| self.app.ui.text_edit.is_some() || multiline_field(i.rect, i.cursor_rect));
+        let keyboard = keyboard_for(wants, photocraft_ui_egui::field_wheel::numeric_focus(&self.ctx), lines);
         if keyboard != self.keyboard {
             self.keyboard = keyboard;
             self.callbacks.set_keyboard(keyboard);
@@ -470,16 +516,30 @@ const TABLET_SHORT_SIDE: f32 = 700.0;
 const TABLET_ZOOM: f32 = 1.2;
 const PHONE_ZOOM: f32 = 1.1;
 
-/// egui's zoom factor, or 1 where it isn't a usable number.
-/// The on-screen keyboard for a frame where a text field `wants` it, `numeric` for a value field.
-fn keyboard_for(wants: bool, numeric: bool) -> Keyboard {
-    match (wants, numeric) {
-        (false, _) => Keyboard::Hidden,
-        (true, false) => Keyboard::Text,
-        (true, true) => Keyboard::Numbers,
+/// The on-screen keyboard for a frame where a text field `wants` it: `numeric` for a value field,
+/// `lines` where Return starts a new line.
+fn keyboard_for(wants: bool, numeric: bool, lines: bool) -> Keyboard {
+    match (wants, numeric, lines) {
+        (false, ..) => Keyboard::Hidden,
+        (true, true, _) => Keyboard::Numbers,
+        (true, false, true) => Keyboard::Lines,
+        (true, false, false) => Keyboard::Text,
     }
 }
 
+/// Whether a text field at `field` with its caret at `caret` shows several lines: taller than two
+/// and a half lines of its text.
+fn multiline_field(field: Rect, caret: Rect) -> bool {
+    let line = caret.height();
+    line.is_finite() && line > 0.0 && field.height() > 2.5 * line
+}
+
+/// A finger or pointer going down: a tap that may be asking for the keyboard again.
+fn is_press(event: &egui::Event) -> bool {
+    matches!(event, egui::Event::Touch { phase: egui::TouchPhase::Start, .. } | egui::Event::PointerButton { pressed: true, .. })
+}
+
+/// egui's zoom factor, or 1 where it isn't a usable number.
 fn ui_zoom(zoom: f32) -> f32 {
     if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 }
 }
@@ -579,11 +639,39 @@ mod tests {
 
     #[test]
     fn value_fields_open_the_numbers_keyboard() {
-        assert_eq!(keyboard_for(false, false), Keyboard::Hidden);
-        assert_eq!(keyboard_for(false, true), Keyboard::Hidden, "a stale value-field focus shows nothing");
-        assert_eq!(keyboard_for(true, false), Keyboard::Text);
-        assert_eq!(keyboard_for(true, true), Keyboard::Numbers);
-        assert_eq!([Keyboard::Hidden as u32, Keyboard::Text as u32, Keyboard::Numbers as u32], [0, 1, 2], "cartercanvas.h's CC_KEYBOARD_*");
+        assert_eq!(keyboard_for(false, false, false), Keyboard::Hidden);
+        assert_eq!(keyboard_for(false, true, false), Keyboard::Hidden, "a stale value-field focus shows nothing");
+        assert_eq!(keyboard_for(false, false, true), Keyboard::Hidden);
+        assert_eq!(keyboard_for(true, false, false), Keyboard::Text);
+        assert_eq!(keyboard_for(true, true, false), Keyboard::Numbers);
+        assert_eq!(keyboard_for(true, true, true), Keyboard::Numbers, "a value field never takes new lines");
+        assert_eq!(keyboard_for(true, false, true), Keyboard::Lines);
+        assert_eq!(
+            [Keyboard::Hidden as u32, Keyboard::Text as u32, Keyboard::Numbers as u32, Keyboard::Lines as u32],
+            [0, 1, 2, 3],
+            "cartercanvas.h's CC_KEYBOARD_*"
+        );
+    }
+
+    #[test]
+    fn several_lines_tall_fields_take_new_lines() {
+        let caret = Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(1.0, 14.0));
+        assert!(!multiline_field(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 22.0)), caret), "a one-line field");
+        assert!(multiline_field(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 64.0)), caret), "four rows");
+        assert!(!multiline_field(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 64.0)), Rect::NOTHING), "no caret yet");
+        assert!(!multiline_field(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 64.0)), Rect::from_min_size(Pos2::ZERO, vec2(1.0, f32::NAN))));
+    }
+
+    #[test]
+    fn only_a_finger_or_button_going_down_asks_for_the_keyboard_again() {
+        let touch = |phase| egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: Pos2::ZERO, force: None };
+        assert!(is_press(&touch(egui::TouchPhase::Start)));
+        assert!(!is_press(&touch(egui::TouchPhase::Move)));
+        assert!(!is_press(&touch(egui::TouchPhase::End)));
+        let button = |pressed| egui::Event::PointerButton { pos: Pos2::ZERO, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        assert!(is_press(&button(true)));
+        assert!(!is_press(&button(false)));
+        assert!(!is_press(&egui::Event::Text("a".into())));
     }
 
     #[test]

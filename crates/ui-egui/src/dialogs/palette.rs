@@ -131,12 +131,13 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             app.ui.palette_open = false;
         }
     });
-    let width = 560.0;
+    let layout = Layout::for_screen(screen, theme::touch(ctx));
+    let width = layout.width;
     let mut run: Option<String> = None;
     egui::Area::new(egui::Id::unique("palette"))
         .order(egui::Order::Tooltip)
         .pivot(Align2::CENTER_TOP)
-        .fixed_pos(egui::pos2(screen.center().x, screen.top() + 110.0))
+        .fixed_pos(egui::pos2(screen.center().x, layout.top))
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(t.card)
@@ -210,20 +211,46 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     if hits.is_empty() {
                         ui.label(RichText::new(tl!("No matching commands")).color(t.text_faint));
                     }
-                    for (i, (_, id, label, detail, enabled)) in hits.iter().enumerate() {
-                        let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-                        if i == sel || resp.hovered() {
-                            ui.painter().rect_filled(rect, t.radius_sm, if i == sel { t.accent_soft } else { t.hover });
+                    // The rows scroll in the room left above the keyboard (or the screen's foot).
+                    egui::ScrollArea::vertical().id_salt("palette-rows").max_height(layout.rows_height).auto_shrink([false, true]).show(ui, |ui| {
+                        for (i, (_, id, label, detail, enabled)) in hits.iter().enumerate() {
+                            let (rect, resp) = ui.allocate_exact_size(vec2(width, layout.row_height), Sense::click());
+                            if i == sel && (down || up) {
+                                ui.scroll_to_rect(rect, None);
+                            }
+                            if i == sel || resp.hovered() {
+                                ui.painter().rect_filled(rect, t.radius_sm, if i == sel { t.accent_soft } else { t.hover });
+                            }
+                            let color = if *enabled { t.text } else { t.text_faint };
+                            let font = theme::medium(if layout.stacked { 14.0 } else { 13.0 });
+                            let name = crate::tab_strip::elided(ui, label, font, color, width - 24.0);
+                            let small = egui::FontId::proportional(11.5);
+                            if layout.stacked {
+                                // Too narrow for the menu path beside the name: it goes under it.
+                                let gap = 2.0;
+                                let detail = detail.as_deref().map(|d| crate::tab_strip::elided(ui, d, small, t.text_faint, width - 24.0));
+                                let total = name.size().y + detail.as_ref().map_or(0.0, |d| gap + d.size().y);
+                                let y = rect.center().y - total / 2.0;
+                                let name_h = name.size().y;
+                                ui.painter().galley(egui::pos2(rect.left() + 12.0, y), name, color);
+                                if let Some(d) = detail {
+                                    ui.painter().galley(egui::pos2(rect.left() + 12.0, y + name_h + gap), d, t.text_faint);
+                                }
+                            } else {
+                                let name_w = name.size().x;
+                                ui.painter().galley(egui::pos2(rect.left() + 12.0, rect.center().y - name.size().y / 2.0), name, color);
+                                let room = width - 36.0 - name_w;
+                                if let Some(d) = detail.as_deref().filter(|_| room > 40.0) {
+                                    let g = crate::tab_strip::elided(ui, d, small, t.text_faint, room);
+                                    ui.painter().galley(egui::pos2(rect.right() - 12.0 - g.size().x, rect.center().y - g.size().y / 2.0), g, t.text_faint);
+                                }
+                            }
+                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, *enabled, label));
+                            if resp.clicked() && *enabled {
+                                run = Some(id.clone());
+                            }
                         }
-                        let color = if *enabled { t.text } else { t.text_faint };
-                        ui.painter().text(rect.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, label, theme::medium(13.0), color);
-                        if let Some(d) = detail {
-                            ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, d, egui::FontId::proportional(11.5), t.text_faint);
-                        }
-                        if resp.clicked() && *enabled {
-                            run = Some(id.clone());
-                        }
-                    }
+                    });
                     if enter && let Some(h) = hits.get(sel).filter(|h| h.4) {
                         run = Some(h.1.clone());
                         // dialogs::show runs later in the same frame and would read this Enter as
@@ -233,12 +260,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     if esc {
                         app.ui.palette_open = false;
                     }
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(crate::i18n::fmt(tl!("↑↓ navigate   {key} run   esc close"), &[("key", &crate::shortcuts::pretty("Enter"))]))
-                            .small()
-                            .color(t.text_faint),
-                    );
+                    // Arrow keys and Esc mean nothing without a keyboard.
+                    if !layout.touch {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(crate::i18n::fmt(tl!("↑↓ navigate   {key} run   esc close"), &[("key", &crate::shortcuts::pretty("Enter"))]))
+                                .small()
+                                .color(t.text_faint),
+                        );
+                    }
                     ui.data_mut(|d| {
                         d.insert_temp(qid, q);
                         d.insert_temp(sel_id, sel);
@@ -255,6 +285,39 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         } else if let Err(e) = crate::menus::invoke(app, ctx, &id, serde_json::json!({})) {
             app.ui.status = e;
         }
+    }
+}
+
+/// Where the palette sits and how its rows are laid out on a screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Layout {
+    /// The card's content width: 560 points, or the screen less a margin when that's narrower.
+    width: f32,
+    /// The card's top edge.
+    top: f32,
+    row_height: f32,
+    /// The rows' scrolling height: what's left above the screen's foot (the keyboard's top on a
+    /// phone) after the search field.
+    rows_height: f32,
+    /// A command's menu path goes under its name rather than beside it.
+    stacked: bool,
+    touch: bool,
+}
+
+impl Layout {
+    const WIDTH: f32 = 560.0;
+    const MARGIN: f32 = 12.0;
+    /// The card's chrome around its rows: margins, the search field, the rule, the key hints.
+    const CHROME: f32 = 92.0;
+
+    fn for_screen(screen: egui::Rect, touch: bool) -> Self {
+        let width = Self::WIDTH.min(screen.width() - 2.0 * Self::MARGIN - 20.0).max(160.0);
+        let narrow = width < Self::WIDTH;
+        let top = screen.top() + if narrow || screen.height() < 520.0 { Self::MARGIN } else { 110.0 };
+        let stacked = width < 480.0;
+        let row_height = if stacked || touch { 44.0 } else { 32.0 };
+        let rows_height = (screen.bottom() - top - Self::CHROME - Self::MARGIN).max(2.0 * row_height);
+        Self { width, top, row_height, rows_height, stacked, touch }
     }
 }
 
@@ -337,6 +400,38 @@ mod tests {
             "the empty-query palette runs the recent command"
         );
         assert_eq!(super::recent_ids(&ctx).len(), 1, "re-running it moves it to the front, no duplicate");
+    }
+
+    /// On a phone the palette fits the screen: no wider than it, near its top, the rows in the
+    /// room above the keyboard, each command's menu path under its name; a desktop keeps the
+    /// 560-point card 110 points down.
+    #[test]
+    fn the_palette_fits_a_phone_and_keeps_its_desktop_card() {
+        let desktop = super::Layout::for_screen(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0)), false);
+        assert_eq!((desktop.width, desktop.top, desktop.row_height, desktop.stacked, desktop.touch), (560.0, 110.0, 32.0, false, false));
+        // 400 × 360 points: an iPhone in portrait with the keyboard up (the content rect ends at it).
+        let phone = egui::Rect::from_min_max(egui::pos2(0.0, 54.0), egui::pos2(400.0, 414.0));
+        let l = super::Layout::for_screen(phone, true);
+        assert!(l.width + 20.0 <= phone.width() - 2.0 * super::Layout::MARGIN + 0.01, "inside the screen: {l:?}");
+        assert_eq!(l.top, phone.top() + super::Layout::MARGIN);
+        assert!(l.stacked && l.row_height >= 44.0, "{l:?}");
+        assert!(l.top + super::Layout::CHROME + l.rows_height <= phone.bottom(), "the rows end above the keyboard: {l:?}");
+        // A tiny window still gets two rows.
+        let tiny = super::Layout::for_screen(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(200.0, 100.0)), true);
+        assert!(tiny.width >= 160.0 && tiny.rows_height >= 2.0 * tiny.row_height, "{tiny:?}");
+
+        let mut h = Harness::builder().with_size(vec2(400.0, 760.0)).with_max_steps(64).build_eframe(|cc| {
+            PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+            PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default())
+        });
+        let ctx = h.ctx.clone();
+        crate::menus::invoke(h.state_mut(), &ctx, "edit.search", json!({})).unwrap();
+        h.run_steps(2);
+        h.event(Event::Text("new document".into()));
+        h.run_steps(3);
+        use egui_kittest::kittest::Queryable;
+        let row = h.query_all_by_label_contains("New").next().expect("a matching command").rect();
+        assert!(row.left() >= 0.0 && row.right() <= 400.0, "the row is on screen: {row:?}");
     }
 
     /// #2479: menu separators matched on their menu path ("f" → File, Filter) and filled the

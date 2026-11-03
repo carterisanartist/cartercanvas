@@ -97,3 +97,15 @@ schemes:
       config: Debug
       targets:
         - CarterCanvasUITests
+  # The App Review screen recording: only ReviewWalkthroughTests, with its video kept
+  # (tools/review-video.sh runs it and exports the recording).
+  CarterCanvasReview:
+    build:
+      targets:
+        CarterCanvas: all
+        CarterCanvasUITests: [test]
+    test:
+      config: Debug
+      testPlans:
+        - path: ReviewWalkthrough.xctestplan
+          defaultPlan: true

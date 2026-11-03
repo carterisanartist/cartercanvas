@@ -62,9 +62,13 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     ui.add_space(lead + 4.0);
                 }
                 if !system {
-                    let side = if t.pro { 18.0 } else { 20.0 };
-                    let (mark, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
-                    crate::brand::paint_mark(ui, mark);
+                    if theme::touch(ui.ctx()) && !app.session.documents().is_empty() {
+                        touch_home(app, ui);
+                    } else {
+                        let side = if t.pro { 18.0 } else { 20.0 };
+                        let (mark, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                        crate::brand::paint_mark(ui, mark);
+                    }
                     ui.add_space(6.0);
                 }
                 // With the macOS menu bar the menus are at the top of the screen instead. Either way
@@ -200,6 +204,19 @@ const TOUCH_BUTTON: f32 = 36.0;
 pub(super) const TOUCH_ACTIONS: [(&str, &str, &str); 4] =
     [("share", "file.share", "Share"), ("redo-2", "edit.redo", "Redo"), ("undo-2", "edit.undo", "Undo"), ("search", "edit.search", "Search commands")];
 
+/// The touch layout's way back to Home with a document open, where the brand mark sits otherwise:
+/// a touch screen has no options-bar Home button and a phone shows a lone document without a tab,
+/// so nothing else leads there. Home opens over the documents, which stay open; tapping it again
+/// returns to them.
+fn touch_home(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+    let n = app.session.documents().len();
+    let on = app.ui.chrome.shows_home(n, app.session.prefs().general.auto_show_home_screen);
+    let tip = if on { tl!("Back to the document") } else { tl!("Home") };
+    if icons::button_with_icon_size(ui, "house", TOUCH_BUTTON, 20.0, on, tip).clicked() {
+        app.ui.chrome.home = if on { None } else { Some(n) };
+    }
+}
+
 fn touch_actions(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 4.0;
     let mut chosen = None;
@@ -306,6 +323,39 @@ mod touch_tests {
         h.get_by_label_contains("Search commands").click();
         h.run_steps(2);
         assert!(h.state().ui.palette_open);
+    }
+
+    /// With a document open, the touch bar's first button leads Home and back; the open documents
+    /// stay open. With nothing open Home is already showing, so the brand mark sits there instead.
+    #[test]
+    fn touch_bar_leads_home_and_back_with_a_document_open() {
+        let empty = harness(PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default()), true);
+        assert!(empty.query_by_label("Home").is_none(), "no Home button with nothing open");
+        drop(empty);
+
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", serde_json::json!({"width": 16, "height": 16})).unwrap();
+        let desk = harness(app, false);
+        assert!(desk.query_by_label("Home").is_none(), "the desktop keeps its options-bar Home button");
+        drop(desk);
+
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", serde_json::json!({"width": 16, "height": 16})).unwrap();
+        let mut h = harness(app, true);
+        let size = h.get_by_label("Home").rect().size();
+        assert!(size.x >= TOUCH_BUTTON && size.y >= TOUCH_BUTTON, "{size:?}");
+        h.get_by_label("Home").click();
+        h.run_steps(2);
+        let shown = |h: &mut egui_kittest::Harness<'static, PhotocraftApp>| {
+            let app = h.state_mut();
+            let n = app.session.documents().len();
+            app.ui.chrome.shows_home(n, true)
+        };
+        assert!(shown(&mut h), "Home opens over the document");
+        assert_eq!(h.state().session.documents().len(), 1, "the document stays open");
+        h.get_by_label("Back to the document").click();
+        h.run_steps(2);
+        assert!(!shown(&mut h), "tapping again returns to the document");
     }
 
     /// Without a share sheet the touch bar leaves Share out rather than showing a dead button.

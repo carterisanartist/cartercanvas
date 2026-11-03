@@ -61,6 +61,8 @@ pub struct Nav {
     pub(crate) top: Option<usize>,
     /// Underline the rows' mnemonics this frame ([`crate::menu_keys`]).
     pub underline: bool,
+    /// Leave the rows' keyboard shortcuts out this frame: a phone has no keyboard to press them.
+    pub hide_shortcuts: bool,
     /// Popup ids of the top-level menus, from the last frame.
     tops: Vec<Id>,
     /// The level the arrow keys move in (0 = the top-level menu).

@@ -13,14 +13,24 @@ impl PhotocraftApp {
         let mut r = self.session.prefs().file_handling.recent_files.clone();
         r.retain(|p| p != path);
         r.insert(0, path.to_string());
-        r.truncate(cap);
+        let dropped = r.split_off(cap.min(r.len()));
+        for old in &dropped {
+            self.forget_thumbnail(old);
+        }
         self.ui.recent_files = r.clone();
+        let listed = !r.is_empty();
         self.session.prefs.edit(|p| p.file_handling.recent_files = r);
+        if listed {
+            self.remember_thumbnail(path);
+        }
     }
 
     /// File › Open Recent › Clear Recent File List.
     pub fn clear_recent(&mut self) {
         self.ui.recent_files.clear();
+        for path in self.session.prefs().file_handling.recent_files.clone() {
+            self.forget_thumbnail(&path);
+        }
         self.session.prefs.edit(|p| p.file_handling.recent_files.clear());
     }
 
@@ -29,6 +39,7 @@ impl PhotocraftApp {
     pub fn remove_recent(&mut self, path: &str) {
         self.ui.recent_files.retain(|p| p != path);
         self.session.prefs.edit(|p| p.file_handling.recent_files.retain(|r| r != path));
+        self.forget_thumbnail(path);
     }
 
     /// How many recent files to remember ("Recent File List Contains", 0–100).

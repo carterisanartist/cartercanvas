@@ -36,6 +36,9 @@ fn documents(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let n = app.session.documents().len();
     // Files opening in the background (#210) have tabs before they have documents.
     let opening = !app.jobs.opens.is_empty();
+    // The document area's rect even without a document: the phone's message chip and other
+    // overlays place themselves in it, and a stale or default rect put them off screen.
+    app.last_canvas_rect = ui.available_rect_before_wrap();
     if !opening && app.ui.chrome.shows_home(n, app.session.prefs().general.auto_show_home_screen) {
         start_screen(app, ui);
         return;

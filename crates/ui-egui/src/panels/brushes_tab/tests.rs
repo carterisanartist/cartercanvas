@@ -51,6 +51,27 @@ fn dragging_a_brush_shows_its_tip_preview() {
     }
 }
 
+/// The floating Brush Settings window takes its full size on its first frames: it used to grow a
+/// row a frame until the screen's foot pushed it up, so a row pressed then had moved by the drop.
+#[test]
+fn the_floating_brushes_list_holds_still_after_opening() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), Default::default());
+    app.ui.panels.brush_settings = true;
+    app.ui.brush_tab = 1;
+    app.ui.brushes_panel.view = BrushesView::List;
+    let name = app.session.tools.presets[0].name.clone();
+    let mut h = Harness::builder().with_size(vec2(1200.0, 900.0)).build_eframe(move |cc| {
+        PhotocraftApp::setup_context(&cc.egui_ctx, crate::theme::ThemeKind::ALL[0]);
+        app
+    });
+    h.run_steps(3);
+    let first = h.get_by_role_and_label(Role::Button, &name).rect();
+    h.run_steps(12);
+    assert_eq!(h.get_by_role_and_label(Role::Button, &name).rect(), first, "the list's first row stays where it opened");
+    let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique("brush-settings"))).unwrap();
+    assert!(window.bottom() <= 900.0, "the window fits on screen: {window:?}");
+}
+
 /// #5741: a brush dragged to the list's bottom edge (or below it) scrolls the list, so it can be
 /// dropped on rows out of view; the list used to stay put, and the drag stopped at the last
 /// visible row.

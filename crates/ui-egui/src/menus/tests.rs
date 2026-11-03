@@ -424,6 +424,67 @@ fn dropdown_items_have_room() {
     }
 }
 
+/// A phone has no keyboard to press shortcuts with, so its menus leave them out; the compact
+/// layout on a computer keeps them.
+#[test]
+fn phone_menus_leave_keyboard_shortcuts_out() {
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+
+    let shortcut = crate::shortcuts::pretty("Cmd+N");
+    for touch in [false, true] {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.set_compact(true);
+        app.ui.touch = touch;
+        let mut h = Harness::builder().with_size(egui::vec2(440.0, 900.0)).build_ui_state(
+            |ui, app| {
+                menu_bar(app, ui);
+            },
+            app,
+        );
+        PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::ALL[0]);
+        crate::theme::set_touch(&h.ctx, touch);
+        h.run_steps(3);
+        h.get_by_label("Menus").click();
+        h.run_steps(3);
+        h.get_by_label("File").hover();
+        h.run_steps(3);
+        let new = h.get_by_label_contains("New…").accesskit_node().label().unwrap_or_default();
+        assert_eq!(new.contains(&shortcut), !touch, "touch {touch}: {new:?}");
+    }
+}
+
+/// On a phone Undo and Redo (a two- or three-finger tap among the ways to reach them) say what
+/// they stepped over; the desktop leaves the status line alone, as before.
+#[test]
+fn phone_undo_and_redo_name_the_step() {
+    for phone in [false, true] {
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.set_compact(phone);
+        app.ui.touch = phone;
+        let ctx = egui::Context::default();
+        app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+        app.run("paint.bucket", json!({"x": 0, "y": 0, "color": "#ff0000"})).unwrap();
+        let label = app.session.active().unwrap().history.undo_label().unwrap().to_string();
+        app.ui.status.clear();
+        invoke(&mut app, &ctx, "edit.undo", json!({})).unwrap();
+        assert_eq!(app.ui.status, if phone { format!("Undo {label}") } else { String::new() }, "phone {phone}");
+        app.ui.status.clear();
+        invoke(&mut app, &ctx, "edit.redo", json!({})).unwrap();
+        assert_eq!(app.ui.status, if phone { format!("Redo {label}") } else { String::new() }, "phone {phone}");
+    }
+    // Nothing left to undo: no message claims a step that never happened.
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.set_compact(true);
+    app.ui.touch = true;
+    app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+    app.ui.status.clear();
+    let _ = invoke(&mut app, &egui::Context::default(), "edit.undo", json!({}));
+    assert!(!app.ui.status.starts_with("Undo"), "{}", app.ui.status);
+}
+
 #[test]
 fn menu_level_height_is_bounded_by_viewport() {
     use egui_kittest::Harness;

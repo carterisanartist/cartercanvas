@@ -223,10 +223,11 @@ impl PhotocraftApp {
             panels::title_bar(self, ui);
         }
         // A phone has the tools and panel tabs along the bottom instead of the status bar, the
-        // toolbar column and the rail (`panels::phone_bars`). With nothing open (the Home Screen)
-        // it shows neither tools nor their options: there is nothing to use them on.
+        // toolbar column and the rail (`panels::phone_bars`). With nothing open, or with the Home
+        // Screen over the open documents, it shows neither tools nor their options: there is
+        // nothing on screen to use them on.
         let phone = panels::phone(self);
-        let phone_idle = phone && self.session.documents().is_empty() && self.jobs.opens.is_empty();
+        let phone_idle = phone && self.jobs.opens.is_empty() && (self.session.documents().is_empty() || panels::home_over_documents(self));
         if ((chrome && self.ui.panels.options_bar) || tabbed_in) && !phone_idle {
             panels::options_bar(self, ui);
         }

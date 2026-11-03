@@ -125,6 +125,46 @@ fn typing_replaces_the_selected_name_and_enter_confirms() {
     assert_eq!(groups(h.state())[0].name, "Clouds");
 }
 
+/// On a touch screen the dialog leaves the keyboard down until the name is tapped, and the
+/// on-screen keyboard's Return (no physical key) finishes the name instead of running OK; a
+/// hardware keyboard's Enter still runs it.
+#[test]
+fn on_a_touch_screen_the_name_waits_for_a_tap_and_the_on_screen_return_keeps_the_dialog() {
+    use egui_kittest::kittest::Queryable;
+    let enter = |physical_key: Option<egui::Key>, pressed: bool| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (app, _, _) = app();
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(430.0, 900.0)).build_ui_state(|ui, app| crate::dialogs::show(app, ui.ctx()), app);
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::ALL[0]);
+    crate::theme::set_touch(&h.ctx, true);
+    open(h.state_mut(), NEW_GROUP);
+    h.run_steps(4);
+    assert!(!h.get_by_role(egui::accesskit::Role::TextInput).is_focused(), "no keyboard before the user asks for one");
+    h.get_by_role(egui::accesskit::Role::TextInput).click();
+    h.run_steps(2);
+    let name = h.get_by_role(egui::accesskit::Role::TextInput);
+    assert!(name.is_focused(), "a tap focuses the name");
+    name.type_text("Clouds");
+    h.run_steps(2);
+    h.event(enter(None, true));
+    h.event(enter(None, false));
+    h.run_steps(2);
+    assert_eq!(h.state().ui.dialogs.len(), 1, "the on-screen Return keeps the dialog open");
+    assert_eq!(h.state().ui.dialogs.last().unwrap().fields["name"], "Clouds");
+    assert!(!h.get_by_role(egui::accesskit::Role::TextInput).is_focused(), "it finishes the field, so the keyboard goes away");
+    assert!(groups(h.state()).is_empty());
+    h.event(enter(Some(egui::Key::Enter), true));
+    h.event(enter(Some(egui::Key::Enter), false));
+    h.run_steps(2);
+    assert!(h.state().ui.dialogs.is_empty(), "a hardware Enter runs OK");
+    assert_eq!(groups(h.state())[0].name, "Clouds");
+}
+
 #[test]
 fn new_group_dialog_labels_are_translated_in_every_catalog() {
     const LABELS: &[&str] = &["New Group…", "New Group from Layers…", "Name:", "Color:", "Mode:", "Opacity:", "Pass Through"];

@@ -18,6 +18,11 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let area = ui.available_rect_before_wrap();
     paint_dots(ui, area, app.session.prefs().interface.show_canvas_dots);
     open_on_double_click(app, ui, area);
+    // A phone or tablet gets the touch Home screen: Photos first, recent work as pictures.
+    if app.ui.compact || app.services.photos {
+        super::home_touch::touch_home(app, ui, area);
+        return;
+    }
     // File › Open Recent, newest first (on the web there are no paths to reopen).
     let show_recent = app.session.prefs().interface.show_home_recent_files;
     let recent: Vec<String> =
@@ -41,30 +46,7 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let card = Rect::from_center_size(area.center(), egui::vec2(card_width, 330.0 + recent_h + stacked_h + stacked_title_h));
     ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
         ui.vertical_centered(|ui| {
-            let HomeTitle { title, by, stacked } = title;
-            let name = |resp: egui::Response, text: &str| resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
-            if stacked {
-                let (r, resp) = ui.allocate_exact_size(title.size(), Sense::hover());
-                name(resp, title.text());
-                ui.painter().galley(r.min, title, t.text);
-                let (r2, resp) = ui.allocate_exact_size(by.size(), Sense::hover());
-                name(resp, by.text());
-                ui.painter().galley(r2.min, by, t.text_faint);
-            } else {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    let total = title.size().x + by.size().x + HOME_TITLE_GAP;
-                    ui.add_space(((card.width() - total) / 2.0).max(0.0));
-                    let (r, resp) = ui.allocate_exact_size(title.size(), Sense::hover());
-                    name(resp, title.text());
-                    let by_h = by.size().y;
-                    ui.painter().galley(r.min, title, t.text);
-                    ui.add_space(HOME_TITLE_GAP);
-                    let (r2, resp) = ui.allocate_exact_size(egui::vec2(by.size().x, r.height()), Sense::hover());
-                    name(resp, by.text());
-                    ui.painter().galley(egui::pos2(r2.left(), r.bottom() - by_h - 8.0), by, t.text_faint);
-                });
-            }
+            show_home_title(ui, title, card.width());
             ui.add_space(6.0);
             ui.add(egui::Label::new(egui::RichText::new(tl!("Create a new document or open an existing file.")).color(t.text_dim).size(14.0)).wrap());
             ui.add_space(22.0);
@@ -111,6 +93,35 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             crate::links::link_row(app, ui);
         });
     });
+}
+
+/// Paints the Home title and its byline, centred in a column `width` points wide.
+pub(super) fn show_home_title(ui: &mut egui::Ui, title: HomeTitle, width: f32) {
+    let t = crate::theme::Tokens::get(ui.ctx());
+    let HomeTitle { title, by, stacked } = title;
+    let name = |resp: egui::Response, text: &str| resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    if stacked {
+        let (r, resp) = ui.allocate_exact_size(title.size(), Sense::hover());
+        name(resp, title.text());
+        ui.painter().galley(r.min, title, t.text);
+        let (r2, resp) = ui.allocate_exact_size(by.size(), Sense::hover());
+        name(resp, by.text());
+        ui.painter().galley(r2.min, by, t.text_faint);
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let total = title.size().x + by.size().x + HOME_TITLE_GAP;
+            ui.add_space(((width - total) / 2.0).max(0.0));
+            let (r, resp) = ui.allocate_exact_size(title.size(), Sense::hover());
+            name(resp, title.text());
+            let by_h = by.size().y;
+            ui.painter().galley(r.min, title, t.text);
+            ui.add_space(HOME_TITLE_GAP);
+            let (r2, resp) = ui.allocate_exact_size(egui::vec2(by.size().x, r.height()), Sense::hover());
+            name(resp, by.text());
+            ui.painter().galley(egui::pos2(r2.left(), r.bottom() - by_h - 8.0), by, t.text_faint);
+        });
+    }
 }
 
 /// The Home screen title's full size, and the least it shrinks to before the byline moves below it.

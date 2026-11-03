@@ -483,7 +483,7 @@ fn button_row(
             Some(ButtonRole::Cancel) => outcome = Some(false),
             Some(ButtonRole::Apply) => apply_requested = true,
             Some(_) => outcome = Some(true),
-            None if interactive && can_ok && !popup_blocks_enter && ui.input(|i| i.key_pressed(egui::Key::Enter)) => outcome = Some(true),
+            None if interactive && can_ok && !popup_blocks_enter && enter_confirms(ui) => outcome = Some(true),
             None => {}
         }
     }
@@ -505,6 +505,48 @@ fn ok_label(d: &Dialog) -> &'static str {
     } else {
         crate::file_ui::ok_label(&d.fields).unwrap_or(tl!("OK"))
     }
+}
+
+/// Enter pressed this frame to confirm a dialog. On a touch screen only a hardware keyboard's
+/// Enter does: the on-screen keyboard's Return (sent with no physical key) finishes the field
+/// being typed in and closes the keyboard, as in any iOS form, instead of committing the dialog.
+pub(crate) fn enter_confirms(ui: &egui::Ui) -> bool {
+    let touch = crate::theme::touch(ui.ctx());
+    ui.input(|i| {
+        i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, physical_key, .. } if !touch || physical_key.is_some()))
+    })
+}
+
+/// A touch dialog's title band, button row and frame (points), before the first frame measures it.
+const TOUCH_CHROME: f32 = 140.0;
+/// A touch dialog's body always shows at least this much (points), however little room is left.
+const MIN_TOUCH_BODY: f32 = 96.0;
+/// Room kept between a touch dialog and the edges of the visible area (points).
+const TOUCH_GAP: f32 = 8.0;
+
+/// The tallest a touch dialog's scrolling body may be in a visible area `visible` points tall,
+/// with `chrome` points of title, buttons and frame around it.
+fn touch_body_max(visible: f32, chrome: f32) -> f32 {
+    let room = visible - chrome - TOUCH_GAP;
+    if room.is_finite() { room.max(MIN_TOUCH_BODY) } else { MIN_TOUCH_BODY }
+}
+
+/// Scrolls a touch dialog's body to the focused field when focus moves to it or the body's
+/// visible height changes (the on-screen keyboard opening or closing), so the field being typed
+/// in is never left under the keyboard. Scrolling by hand in between is left alone.
+fn keep_focus_in_view(ui: &egui::Ui, dialog: egui::Id, height: f32) {
+    let Some(focused) = ui.ctx().memory(|m| m.focused()) else { return };
+    let key = dialog.with("touch-focus");
+    let seen: Option<(egui::Id, f32)> = ui.ctx().data(|m| m.get_temp(key));
+    if seen.is_some_and(|(id, h)| id == focused && (h - height).abs() < 0.5) {
+        return;
+    }
+    let Some(field) = ui.ctx().read_response(focused) else { return };
+    if field.layer_id != ui.layer_id() {
+        return;
+    }
+    ui.ctx().data_mut(|m| m.insert_temp(key, (focused, height)));
+    ui.scroll_to_rect(field.rect.expand(TOUCH_GAP), None);
 }
 
 /// The widest a dialog grows when its body names no width of its own.
@@ -590,6 +632,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             (remembered.unwrap_or(size), min, egui::vec2(fit(max.x), max.y))
         });
         let mut given = None;
+        // On a touch screen the body scrolls within the visible area (the host takes the
+        // on-screen keyboard out of the content rect), so the title and the buttons stay reachable
+        // and the field being typed in stays above the keyboard.
+        let chrome_id = id.with("touch-chrome");
+        let touch_body_height = (crate::theme::touch(ctx) && !web && resizable.is_none()).then(|| {
+            let chrome = ctx.data(|m| m.get_temp::<f32>(chrome_id)).unwrap_or(TOUCH_CHROME);
+            touch_body_max(ctx.content_rect().height(), chrome)
+        });
+        let mut body_height = 0.0_f32;
         let modal = show_modal(modal, ctx, id, resize, interactive, |ui| {
             sizing = ui.is_sizing_pass();
             let available = ui.available_size();
@@ -650,9 +701,25 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             crate::widgets::hairline(ui);
             ui.add_space(8.0);
             crate::field_tab::begin(ui.ctx());
-            if let Some(done) = dialog_body(app, ui, &d, &mut fields, id, interactive) {
-                outcome = Some(done);
+            let body_top = ui.cursor().top();
+            let mut body = |ui: &mut egui::Ui| {
+                if let Some(done) = dialog_body(app, ui, &d, &mut fields, id, interactive) {
+                    outcome = Some(done);
+                }
+            };
+            match touch_body_height {
+                Some(max_height) => {
+                    // A modal's Ui only has last frame's size: the minimum lets a body that scrolls
+                    // grow to the room there is instead of staying at the size it first opened at.
+                    let scroll = egui::ScrollArea::vertical().id_salt(id.with("touch-body")).max_height(max_height).min_scrolled_height(max_height);
+                    scroll.show(ui, |ui| {
+                        body(ui);
+                        keep_focus_in_view(ui, id, max_height);
+                    });
+                }
+                None => body(ui),
             }
+            body_height = ui.cursor().top() - body_top;
             crate::field_tab::end(ui.ctx(), tab);
             if let Some(Value::String(key)) = fields.remove(BROWSE_FIELD) {
                 browse_field(app, d.id, &fields, &key);
@@ -660,7 +727,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             if crate::guide_layout_ui::owns(&fields) || crate::brush_preset_dialog::owns(&fields) {
                 // These dialogs own their right-side actions and validate Enter themselves.
             } else if crate::color_picker_ui::owns(&fields) {
-                if interactive && outcome.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if interactive && outcome.is_none() && enter_confirms(ui) {
                     outcome = Some(true);
                 }
             } else {
@@ -681,6 +748,12 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             // The frame around the content (Frame::popup's margin and stroke).
             ui.min_rect().expand(ui.spacing().menu_margin.sum().max_elem() + 2.0)
         });
+        if !sizing && touch_body_height.is_some() {
+            let chrome = modal.response.rect.height() - body_height;
+            if chrome.is_finite() && chrome > 0.0 {
+                ctx.data_mut(|m| m.insert_temp(chrome_id, chrome));
+            }
+        }
         // The picker has a larger frame margin; include that whole frame in the canvas hit guard.
         shown.push(if color_picker { modal.response.rect } else { modal.inner });
         // The size Curves was given (dragged or grown to fit) is the one it reopens at (#8984).

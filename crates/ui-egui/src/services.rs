@@ -371,6 +371,16 @@ pub struct Services {
     /// The OS share sheet (iPhone and iPad): File › Share… exports the document in the Quick
     /// Export format and hands it over. `None` hides the command.
     pub share: Option<ShareFn>,
+    /// The device's photo library can be picked from (iPhone and iPad): `file_dialog` answers
+    /// [`crate::FileDialogRequest::Photos`], and File › Open from Photos… and Place from
+    /// Photos… are offered.
+    pub photos: bool,
+    /// Adds an exported picture to the device's photo library (File › Save to Photos). The
+    /// platform reports the outcome itself, once the library has it. `None` hides the command.
+    pub save_to_photos: Option<ShareFn>,
+    /// A private folder for the Home screen's recent-file thumbnails (written when a file is
+    /// opened or saved). `None` lists recent files without pictures.
+    pub thumbnail_dir: Option<std::path::PathBuf>,
     /// The OS closes the app itself (iPhone and iPad): File › Exit is left out of the menus and
     /// does nothing from a shortcut.
     pub system_quits: bool,

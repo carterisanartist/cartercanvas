@@ -44,6 +44,7 @@ pub mod select_mask_view;
 mod selection;
 mod sheet_lift;
 pub mod snap_ui;
+mod home_touch;
 mod start_screen;
 mod strokes;
 mod tabs;

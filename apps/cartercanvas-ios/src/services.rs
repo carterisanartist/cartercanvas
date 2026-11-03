@@ -35,6 +35,13 @@ impl Dirs {
     pub fn recovery(&self) -> PathBuf {
         self.config.join("Recovery")
     }
+    /// The Home screen's recent-file pictures: Library/Caches (the system may clear it when the
+    /// device runs short of space, and it isn't backed up), beside the config folder in
+    /// Library/Application Support.
+    pub fn thumbnails(&self) -> PathBuf {
+        let library = self.config.parent().and_then(Path::parent).filter(|l| l.file_name().is_some_and(|n| n == "Library"));
+        library.map_or_else(|| self.config.join("Thumbnails"), |l| l.join("Caches").join("Thumbnails"))
+    }
 }
 
 /// File dialogs waiting for the host's answer, by request id.
@@ -179,14 +186,23 @@ pub fn dialog_request(request: &FileDialogRequest, documents: &Path) -> (DialogK
             let folder = path.parent().filter(|p| p.is_absolute() && p.is_dir()).map_or_else(|| documents.to_path_buf(), Path::to_path_buf);
             (DialogKind::Save, json!({ "suggested": name, "folder": folder.to_string_lossy(), "documents": documents.to_string_lossy() }).to_string())
         }
+        // The host copies the picked originals into Documents › Photos, where the documents
+        // opened from them keep working (Open Recent, Save beside them) after the picker is gone.
+        FileDialogRequest::Photos { multiple } => (
+            if *multiple { DialogKind::PhotosMany } else { DialogKind::PhotosOne },
+            json!({ "folder": documents.join(PHOTOS_FOLDER).to_string_lossy() }).to_string(),
+        ),
     }
 }
+
+/// The folder in Documents that pictures picked from the photo library are copied into.
+pub const PHOTOS_FOLDER: &str = "Photos";
 
 /// The app's answer for what the host picked: `paths` (`None` = cancelled).
 pub fn dialog_answer(kind: DialogKind, paths: Option<Vec<String>>) -> Option<FileDialogAnswer> {
     let mut paths = paths.filter(|p| !p.is_empty())?;
     Some(match kind {
-        DialogKind::OpenOne | DialogKind::OpenMany => FileDialogAnswer::Paths(paths),
+        DialogKind::OpenOne | DialogKind::OpenMany | DialogKind::PhotosOne | DialogKind::PhotosMany => FileDialogAnswer::Paths(paths),
         DialogKind::Folder => FileDialogAnswer::FolderTo(paths.swap_remove(0)),
         DialogKind::Save => FileDialogAnswer::SaveTo(paths.swap_remove(0)),
     })
@@ -260,6 +276,8 @@ pub fn ios(callbacks: &Callbacks, dirs: &Dirs, dialogs: &PendingDialogs, inbox: 
     let prefs_read = dirs.prefs_file();
     let prefs_write = dirs.prefs_file();
     let (dialog_cb, url_cb, set_cb, get_cb, share_cb) = (callbacks.clone(), callbacks.clone(), callbacks.clone(), callbacks.clone(), callbacks.clone());
+    let photos_cb = callbacks.clone();
+    let has_photos = callbacks.has_file_dialog();
     let dialogs = dialogs.clone();
     let inbox = inbox.clone();
     Services {
@@ -289,6 +307,11 @@ pub fn ios(callbacks: &Callbacks, dirs: &Dirs, dialogs: &PendingDialogs, inbox: 
         })),
         open_url: Some(Box::new(move |url: &str| url_cb.open_url(url))),
         share: Some(Box::new(move |path: &str| if share_cb.share_file(path) { Ok(()) } else { Err("this build has no share sheet".into()) })),
+        photos: has_photos,
+        thumbnail_dir: Some(dirs.thumbnails()),
+        save_to_photos: callbacks.has_save_to_photos().then(|| -> photocraft_ui_egui::ShareFn {
+            Box::new(move |path: &str| if photos_cb.save_to_photos(path) { Ok(()) } else { Err("this build can't save to Photos".into()) })
+        }),
         system_quits: true,
         beep: Some(haptic_beep),
         clipboard_set_image: Some(Box::new(move |w: u32, h: u32, px: &[u8]| set_cb.clipboard_set_image(w, h, px))),
@@ -321,6 +344,33 @@ mod tests {
         assert_eq!(v["folder"], docs.to_string_lossy().as_ref());
     }
 
+    #[test]
+    fn recent_pictures_live_in_the_caches_folder() {
+        let dirs = Dirs {
+            config: PathBuf::from("/var/mobile/Containers/Data/Application/X/Library/Application Support/CarterCanvas"),
+            documents: PathBuf::from("/var/mobile/Containers/Data/Application/X/Documents"),
+        };
+        assert_eq!(dirs.thumbnails(), PathBuf::from("/var/mobile/Containers/Data/Application/X/Library/Caches/Thumbnails"));
+        let odd = Dirs { config: PathBuf::from("/tmp/cc-config"), documents: PathBuf::from("/tmp/cc-docs") };
+        assert_eq!(odd.thumbnails(), PathBuf::from("/tmp/cc-config/Thumbnails"), "outside a container, beside the config");
+    }
+
+    #[test]
+    fn photo_library_picks_land_in_documents_and_answer_paths() {
+        let docs = std::env::temp_dir();
+        for (multiple, want) in [(false, DialogKind::PhotosOne), (true, DialogKind::PhotosMany)] {
+            let (kind, json) = dialog_request(&FileDialogRequest::Photos { multiple }, &docs);
+            assert_eq!(kind, want);
+            let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+            assert_eq!(v["folder"], docs.join(PHOTOS_FOLDER).to_string_lossy().as_ref());
+        }
+        let picked = vec!["/d/Photos/IMG_0001.HEIC".to_string(), "/d/Photos/IMG_0002.JPG".to_string()];
+        assert_eq!(dialog_answer(DialogKind::PhotosMany, Some(picked.clone())), Some(FileDialogAnswer::Paths(picked)));
+        assert_eq!(dialog_answer(DialogKind::PhotosOne, Some(vec![])), None, "nothing picked is Cancel");
+        assert_eq!(dialog_answer(DialogKind::PhotosOne, None), None);
+        assert_eq!([DialogKind::PhotosOne as u32, DialogKind::PhotosMany as u32], [4, 5], "cartercanvas.h's CC_DIALOG_PHOTOS_*");
+    }
+
     /// App Store builds update through the App Store only (review guideline 2.5.2), and the
     /// privacy manifest declares no network use: the app never checks for updates itself.
     #[test]
@@ -338,6 +388,7 @@ mod tests {
             haptic: None,
             share_file: None,
             request_paste: None,
+            save_to_photos: None,
         });
         let services = ios(&callbacks, &dirs, &PendingDialogs::default(), &OsInbox::default());
         assert!(services.check_updates.is_none());

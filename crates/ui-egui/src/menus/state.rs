@@ -70,6 +70,9 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
             app.session.active().is_some() && app.services.export.is_some()
         }
         "file.share" => app.session.active().is_some() && app.services.share.is_some(),
+        "file.openFromPhotos" => app.services.photos,
+        "file.placeFromPhotos" => app.services.photos && app.session.active().is_some() && app.ui.transform.is_none(),
+        "file.saveToPhotos" => app.session.active().is_some() && app.services.save_to_photos.is_some(),
         i if i.starts_with("window.toggle.") => true,
         "window.togglePanels" => true,
         // With one document open the key stays quiet, as in Photoshop, rather than reporting why.

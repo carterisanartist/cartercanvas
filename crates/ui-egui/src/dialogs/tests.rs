@@ -429,3 +429,39 @@ fn fit_image_is_as_narrow_as_its_content() {
         assert!(window.contains_rect(node.rect()), "{label} inside the window");
     }
 }
+
+/// On a touch screen a dialog taller than the room above the on-screen keyboard scrolls its body
+/// inside that room: Create and Close stay on screen instead of running under the keyboard.
+#[test]
+fn a_touch_dialog_fits_the_room_above_the_keyboard_with_its_buttons_reachable() {
+    use egui_kittest::kittest::Queryable;
+    // A phone-width window with an on-screen keyboard over its lower half: 430 x 460 points left.
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(430.0, 460.0));
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.ui.compact = true;
+    app.ui.open_dialog(DialogKind::NewDocument, crate::state::UiState::new_document_fields());
+    let mut h = egui_kittest::Harness::builder().with_size(window.size()).build_ui_state(
+        |ui, app| {
+            // New Document's fonts are installed with the context, ready from the next frame.
+            if ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("medium".into()))) {
+                show(app, ui.ctx());
+            }
+        },
+        app,
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::ALL[0]);
+    crate::theme::set_touch(&h.ctx, true);
+    h.run_steps(8);
+    for label in ["New Document", "Create", "Close"] {
+        let node = h.get_by_label(label);
+        assert!(window.contains_rect(node.rect()), "{label} is on screen: {:?}", node.rect());
+    }
+}
+
+#[test]
+fn a_touch_dialogs_body_keeps_a_usable_height_whatever_the_room() {
+    assert_eq!(touch_body_max(800.0, 140.0), 800.0 - 140.0 - TOUCH_GAP);
+    assert_eq!(touch_body_max(150.0, 140.0), MIN_TOUCH_BODY, "a tiny room still shows some of the body");
+    assert_eq!(touch_body_max(f32::NAN, 140.0), MIN_TOUCH_BODY);
+    assert_eq!(touch_body_max(800.0, f32::INFINITY), MIN_TOUCH_BODY);
+}

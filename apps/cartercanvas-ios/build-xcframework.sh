@@ -66,7 +66,17 @@ esac
 cd "$ROOT"
 for t in "${targets[@]}"; do
   echo "› cargo build $PROFILE for $t"
-  cargo build -p cartercanvas-ios --lib --target "$t" ${CARGO_PROFILE[@]+"${CARGO_PROFILE[@]}"}
+  if [[ "$PROFILE" == debug && "$t" == aarch64-apple-ios && "${CC_DEVICE_DEBUG:-0}" != 1 ]]; then
+    # A debug build on a phone or iPad is for trying the app, so it runs at release speed: the
+    # workspace's dev profile is opt-level 1 with debug assertions (which also turn on per-frame
+    # developer checks), far slower than what people get. Build scripts keep their own
+    # build-override profile, so switching between Simulator and device rebuilds nothing extra.
+    # CC_DEVICE_DEBUG=1 keeps the plain dev profile for stepping through code on a device.
+    CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false CARGO_PROFILE_DEV_OVERFLOW_CHECKS=false \
+      cargo build -p cartercanvas-ios --lib --target "$t"
+  else
+    cargo build -p cartercanvas-ios --lib --target "$t" ${CARGO_PROFILE[@]+"${CARGO_PROFILE[@]}"}
+  fi
 done
 
 HEADERS="$(mktemp -d)"

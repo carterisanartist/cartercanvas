@@ -167,6 +167,18 @@ pub(crate) fn sync_ime(app: &mut PhotocraftApp, ctx: &egui::Context) {
     // Final geometry from this pass's model and canvas mapping: a later panel can move the caret
     // after the overlay drew it, and `rect` is the edited layer's extent, not the caret.
     let geometry = if focused { view.and_then(|view| ime_geometry(app, &ed, view.xf)) } else { None };
+    // Only when the caret moved or the visible canvas changed (the keyboard opening): a hand pan
+    // or pinch in between is the user's and stays.
+    if let (Some((_, caret)), Some(view)) = (geometry, view)
+        && crate::theme::touch(ctx)
+    {
+        let seen_id = egui::Id::unique("photocraft-type-caret-view");
+        let now = (egui::Id::unique((ed.layer, ed.caret, &ed.session)), view.xf.rect);
+        if ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(seen_id)) != Some(now) {
+            ctx.data_mut(|d| d.insert_temp(seen_id, now));
+            keep_caret_in_view(app, view.xf, caret);
+        }
+    }
     // Borrow the layer's logical text for this observation; only the bounded window is copied.
     let committed = if focused && !app.type_ime.stale {
         app.session.active().and_then(|state| text_layer(&state.doc, LayerId(ed.layer))).and_then(|layer| committed_text(app, &layer.text, &ed))
@@ -215,6 +227,45 @@ pub(crate) fn sync_ime(app: &mut PhotocraftApp, ctx: &egui::Context) {
         app.type_ime.interrupt = false;
         app.type_ime.stale = false;
     }
+}
+
+/// Room kept between the caret and the edges of the visible canvas (points).
+const CARET_MARGIN: f32 = 24.0;
+
+/// On a touch screen, pans the canvas so the caret being typed at stays in the visible canvas,
+/// which the on-screen keyboard shortens (the host takes the keyboard out of the content rect).
+/// Takes effect from the next frame, like a hand pan.
+fn keep_caret_in_view(app: &mut PhotocraftApp, xf: ViewXform, caret: egui::Rect) {
+    let Some(shift) = caret_shift(xf.rect, caret) else { return };
+    if !(xf.zoom.is_finite() && xf.zoom > 0.0) {
+        return;
+    }
+    let d = xf.unmap_vec(shift) / xf.zoom;
+    let Some(view) = app.session.active_index().and_then(|i| app.ui.views.get_mut(i)) else { return };
+    let center = [view.center[0] - d.x, view.center[1] - d.y];
+    if center.iter().all(|v| v.is_finite()) {
+        view.center = center;
+    }
+}
+
+/// How far (screen points) to move the canvas so `caret` sits inside `visible` with a margin;
+/// `None` when it already does or there is no usable room.
+fn caret_shift(visible: egui::Rect, caret: egui::Rect) -> Option<egui::Vec2> {
+    let room = visible.shrink(CARET_MARGIN);
+    if !(room.is_finite() && caret.is_finite()) || room.width() <= 0.0 || room.height() <= 0.0 {
+        return None;
+    }
+    let axis = |lo: f32, hi: f32, a: f32, b: f32| {
+        if a < lo || b - a > hi - lo {
+            lo - a
+        } else if b > hi {
+            hi - b
+        } else {
+            0.0
+        }
+    };
+    let shift = egui::vec2(axis(room.left(), room.right(), caret.left(), caret.right()), axis(room.top(), room.bottom(), caret.top(), caret.bottom()));
+    (shift.length() > 0.5).then_some(shift)
 }
 
 /// The final caret and layer rectangles for an IME descriptor, in screen points.
@@ -408,4 +459,43 @@ fn ime_delete_around(app: &mut PhotocraftApp, ed: TextEdit, from: usize, start: 
     }
     remember_incoming(app, None);
     true
+}
+
+#[cfg(test)]
+mod caret_view_tests {
+    use super::{CARET_MARGIN, caret_shift};
+    use egui::{Rect, pos2, vec2};
+
+    fn caret(x: f32, y: f32) -> Rect {
+        Rect::from_min_size(pos2(x, y), vec2(2.0, 20.0))
+    }
+
+    #[test]
+    fn a_caret_under_the_keyboard_moves_up_into_the_visible_canvas() {
+        // The canvas above an on-screen keyboard: 400 x 300 points.
+        let visible = Rect::from_min_size(pos2(0.0, 100.0), vec2(400.0, 300.0));
+        assert_eq!(caret_shift(visible, caret(200.0, 250.0)), None, "already visible");
+        let up = caret_shift(visible, caret(200.0, 600.0)).unwrap();
+        assert_eq!(up, vec2(0.0, 400.0 - CARET_MARGIN - 620.0));
+        let down = caret_shift(visible, caret(200.0, 50.0)).unwrap();
+        assert_eq!(down, vec2(0.0, 100.0 + CARET_MARGIN - 50.0));
+        let left = caret_shift(visible, caret(500.0, 250.0)).unwrap();
+        assert_eq!(left, vec2(400.0 - CARET_MARGIN - 502.0, 0.0));
+    }
+
+    #[test]
+    fn no_room_or_unusable_numbers_move_nothing() {
+        let tiny = Rect::from_min_size(pos2(0.0, 0.0), vec2(30.0, 30.0));
+        assert_eq!(caret_shift(tiny, caret(200.0, 600.0)), None);
+        let visible = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+        assert_eq!(caret_shift(visible, Rect::from_min_size(pos2(f32::NAN, 0.0), vec2(2.0, 20.0))), None);
+        assert_eq!(caret_shift(Rect::NOTHING, caret(0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn a_caret_taller_than_the_room_shows_its_top() {
+        let visible = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0));
+        let tall = Rect::from_min_size(pos2(100.0, 300.0), vec2(2.0, 400.0));
+        assert_eq!(caret_shift(visible, tall), Some(vec2(0.0, CARET_MARGIN - 300.0)));
+    }
 }

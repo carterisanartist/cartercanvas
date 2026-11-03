@@ -98,7 +98,7 @@ pub(crate) use navigator::{last_navigator_controls, last_navigator_preview};
 #[cfg(test)]
 use options_bar::LAYER_PCT_W;
 pub use options_bar::options_bar;
-pub use phone_bars::{phone, phone_bars, phone_bars_height, phone_overlays};
+pub use phone_bars::{home_over_documents, phone, phone_bars, phone_bars_height, phone_overlays};
 #[cfg(test)]
 use options_bar::options_bar_height;
 pub(crate) use options_bar::{FIXED_SIZE_MAX_PX, opt_label};

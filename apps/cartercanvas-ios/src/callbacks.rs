@@ -17,6 +17,10 @@ pub enum DialogKind {
     Folder = 2,
     /// Where to save a file.
     Save = 3,
+    /// One picture from the photo library, copied into the app's files.
+    PhotosOne = 4,
+    /// One or more pictures from the photo library.
+    PhotosMany = 5,
 }
 
 /// The on-screen keyboard a focused field wants.
@@ -29,6 +33,9 @@ pub enum Keyboard {
     Text = 1,
     /// Numbers and punctuation, for a value field (a number, a unit, a sum).
     Numbers = 2,
+    /// Letters, where Return starts a new line (type on the canvas, a multi-line field) rather
+    /// than finishing the field.
+    Lines = 3,
 }
 
 /// The function table the host passes to `cc_create`. A null entry means the host has no such
@@ -59,6 +66,9 @@ pub struct CcHostCallbacks {
     pub share_file: Option<extern "C" fn(*mut c_void, *const c_char)>,
     /// A text field wants the pasteboard's text: the host answers with `cc_paste`.
     pub request_paste: Option<extern "C" fn(*mut c_void)>,
+    /// Add a picture file to the photo library (File › Save to Photos). The host reports the
+    /// outcome with `cc_notice` once the library has it, or why it couldn't.
+    pub save_to_photos: Option<extern "C" fn(*mut c_void, *const c_char)>,
 }
 
 /// The host's callbacks, shared by the services that use them.
@@ -133,6 +143,23 @@ impl Callbacks {
 
     pub fn share_file(&self, path: &str) -> bool {
         let Some(f) = self.0.share_file else { return false };
+        let path = c_string(path);
+        f(self.0.user_data, path.as_ptr());
+        true
+    }
+
+    /// Whether the host shows pickers (files, and pictures from the photo library).
+    pub fn has_file_dialog(&self) -> bool {
+        self.0.file_dialog.is_some()
+    }
+
+    /// Whether the host can add pictures to the photo library.
+    pub fn has_save_to_photos(&self) -> bool {
+        self.0.save_to_photos.is_some()
+    }
+
+    pub fn save_to_photos(&self, path: &str) -> bool {
+        let Some(f) = self.0.save_to_photos else { return false };
         let path = c_string(path);
         f(self.0.user_data, path.as_ptr());
         true

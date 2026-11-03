@@ -188,6 +188,18 @@ final class KeyInputView: UIView, UIKeyInput {
     var hasText: Bool { true }
     override var canBecomeFirstResponder: Bool { true }
 
+    /// Called when the system takes the keyboard away by itself (the iPad's hide-keyboard key,
+    /// another screen becoming first responder), not when the engine hid it.
+    var dismissedBySystem: () -> Void = {}
+    /// The engine is hiding the keyboard itself.
+    var hidingOnRequest = false
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned && !hidingOnRequest { dismissedBySystem() }
+        return resigned
+    }
+
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
     var spellCheckingType: UITextSpellCheckingType = .no

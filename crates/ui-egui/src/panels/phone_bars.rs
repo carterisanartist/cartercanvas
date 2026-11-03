@@ -71,8 +71,15 @@ pub fn phone_overlays(app: &mut PhotocraftApp, ctx: &egui::Context) {
         return;
     }
     let t = Tokens::get(ctx);
-    let zoom_w = zoom_chip(app, ctx, &t, canvas);
+    let zoom_w = if home_over_documents(app) { 0.0 } else { zoom_chip(app, ctx, &t, canvas) };
     message_chip(app, ctx, &t, canvas, zoom_w);
+}
+
+/// The Home Screen is open over documents that stay open behind it (the touch bar's Home button
+/// or the options bar's).
+pub fn home_over_documents(app: &mut PhotocraftApp) -> bool {
+    let n = app.session.documents().len();
+    n > 0 && app.ui.chrome.shows_home(n, app.session.prefs().general.auto_show_home_screen)
 }
 
 // ----------------------------------------------------------------------------- tool strip
@@ -457,7 +464,8 @@ fn message_chip(app: &mut PhotocraftApp, ctx: &egui::Context, t: &Tokens, canvas
         return;
     }
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(shown_for - age));
-    let max_w = (canvas.width() - zoom_w - 30.0).max(80.0);
+    // Never wider than the screen, whatever the canvas rect says.
+    let max_w = (canvas.width() - zoom_w - 30.0).min(ctx.content_rect().width() - 20.0).max(80.0);
     let mut dismissed = false;
     egui::Area::new(egui::Id::unique("phone-message-chip")).order(egui::Order::Middle).pivot(Align2::LEFT_BOTTOM).fixed_pos(canvas.left_bottom() + vec2(10.0, -10.0)).show(
         ctx,

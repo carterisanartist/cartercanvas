@@ -14,6 +14,7 @@ pub mod brand;
 pub mod callbacks;
 #[path = "../../photocraft/src/control_server.rs"]
 mod control_server;
+mod defaults;
 pub mod ffi;
 pub mod host;
 pub mod input;

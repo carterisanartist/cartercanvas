@@ -207,10 +207,11 @@ pub extern "C" fn cc_text(app: *mut CcApp, text: *const c_char) {
     let Some(text) = string(text) else { return };
     with_app(app, "cc_text", (), |h| {
         let input = h.input();
-        // Return on the on-screen keyboard is a key, not a newline character.
+        // Return on the on-screen keyboard is a key, not a newline character. It has no physical
+        // key, which tells a dialog it finishes the field rather than confirming the dialog.
         if text == "\n" {
             for pressed in [true, false] {
-                input.push(Event::Key { key: egui::Key::Enter, physical_key: Some(egui::Key::Enter), pressed, repeat: false, modifiers: Modifiers::NONE });
+                input.push(Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE });
             }
         } else if !text.is_empty() {
             input.push(Event::Text(text));
@@ -229,6 +230,19 @@ pub extern "C" fn cc_delete_backward(app: *mut CcApp) {
     });
 }
 
+/// A message for the user from the host: Save to Photos finished (`ok`), or why it couldn't.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_notice(app: *mut CcApp, ok: bool, text: *const c_char) {
+    let Some(text) = string(text) else { return };
+    with_app(app, "cc_notice", (), |h| h.notice(ok, text));
+}
+
+/// The system hid the on-screen keyboard by itself: let go of the field it was typing into.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_keyboard_hidden(app: *mut CcApp) {
+    with_app(app, "cc_keyboard_hidden", (), Host::keyboard_hidden);
+}
+
 /// The pasteboard's text, answering `request_paste` (or the Edit menu's Paste in a text field).
 #[unsafe(no_mangle)]
 pub extern "C" fn cc_paste(app: *mut CcApp, text: *const c_char) {
@@ -240,17 +254,30 @@ pub extern "C" fn cc_paste(app: *mut CcApp, text: *const c_char) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cc_file_dialog_answer(app: *mut CcApp, id: u64, kind: u32, paths_json: *const c_char) {
     let kind = match kind {
-        0 => DialogKind::OpenOne,
-        1 => DialogKind::OpenMany,
-        2 => DialogKind::Folder,
-        _ => DialogKind::Save,
+        0 => Some(DialogKind::OpenOne),
+        1 => Some(DialogKind::OpenMany),
+        2 => Some(DialogKind::Folder),
+        3 => Some(DialogKind::Save),
+        4 => Some(DialogKind::PhotosOne),
+        5 => Some(DialogKind::PhotosMany),
+        _ => None,
     };
     let json = string(paths_json);
-    with_app(app, "cc_file_dialog_answer", (), |h| match json.as_deref().map(serde_json::from_str::<Vec<String>>) {
+    with_app(app, "cc_file_dialog_answer", (), |h| {
+        let Some(kind) = kind else {
+            h.dialog_failed(id, "the picker answered with an unknown kind".into());
+            return;
+        };
+        answer(h, id, kind, json.as_deref());
+    });
+}
+
+fn answer(h: &mut Host, id: u64, kind: DialogKind, json: Option<&str>) {
+    match json.map(serde_json::from_str::<Vec<String>>) {
         None => h.answer_dialog(id, kind, None),
         Some(Ok(paths)) => h.answer_dialog(id, kind, Some(paths)),
         Some(Err(e)) => h.dialog_failed(id, format!("the file picker's answer couldn't be read: {e}")),
-    });
+    }
 }
 
 /// A file dialog the host couldn't show (`message` says why).

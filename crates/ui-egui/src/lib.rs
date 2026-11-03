@@ -59,6 +59,7 @@ pub use state::{Tool, UiState};
 mod app;
 mod input;
 mod prefs;
+mod recent_thumbs;
 mod services;
 mod text;
 mod tools;
@@ -315,6 +316,8 @@ pub struct PhotocraftApp {
     canvases: HashMap<(DocId, u32), canvas::CanvasCache>,
     /// Navigator textures belong to open documents, not the lifetime of the egui context.
     navigator_textures: HashMap<DocId, canvas::NavigatorCache>,
+    /// The Home screen's pictures of recent files.
+    recent_thumbs: recent_thumbs::RecentThumbs,
     /// `canvas::display_doc`'s live-adjust and Duotone documents per document: (snapshot,
     /// preview key, the document shown).
     display_memo: HashMap<DocId, (std::sync::Weak<Document>, u64, std::sync::Arc<Document>)>,
@@ -683,6 +686,8 @@ impl SyntheticTarget {
     }
 }
 
+#[cfg(test)]
+mod photos_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 
