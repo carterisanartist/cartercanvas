@@ -1,8 +1,8 @@
 use super::batch::{batch_runs, run_starts, submit_batch, tile_grid};
-use super::consts::{FLUSH_BYTES, FLUSH_OPS, FLUSH_WORK, PATTERN_IDLE_FRAMES};
+use super::consts::{FLUSH_BYTES, FLUSH_OPS, FLUSH_WORK, MAX_LEVEL, PATTERN_IDLE_FRAMES};
 use super::convert::lut_texture;
 use super::kit::FrameRes;
-use super::paging::{OVER_BUDGET, cell_rect, first_error, grid_rect_count, grid_rects, lru_victims, scoped_work, uniform_buffer_len};
+use super::paging::{OVER_BUDGET, align_out, cell_rect, first_error, grid_rect_count, grid_rects, lru_victims, scoped_work, uniform_buffer_len};
 use super::textures::{ChunkOut, FxKey, ResKey, Resident, Stats};
 use super::{Compositor, Document, LayerId, Plan, Rect, Surface, Unsupported, plan, timing};
 
@@ -18,8 +18,38 @@ impl Compositor {
         queue: &wgpu::Queue,
         doc: &Document,
         region: Rect,
+        sink: impl FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
+    ) -> Result<Stats, Unsupported> {
+        self.render_level(device, queue, doc, region, 0, sink)
+    }
+
+    /// [`Self::render`] at mip `level` of the composite (at most [`MAX_LEVEL`]): one texel per
+    /// 2^level × 2^level block of document pixels, the full composite's value at the block's middle
+    /// pixel. A zoomed-out view samples that level anyway, so a preview (a layer dragged with the
+    /// Move tool) costs 4^level times fewer pixels. `region` is widened to whole blocks. Chunks are
+    /// handed out with [`ChunkOut::step`] set. Reduced renders keep a composite cache of their own
+    /// (at their level, within the same allowance), so a drag's frames skip the layers below it as
+    /// full-resolution edits do; it is dropped by the next full-resolution render, whose own cache
+    /// they leave as it was.
+    pub fn render_level(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        doc: &Document,
+        region: Rect,
+        level: u32,
         mut sink: impl FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
     ) -> Result<Stats, Unsupported> {
+        let step = 1u32 << level.min(MAX_LEVEL);
+        self.step = step;
+        if step > 1 {
+            std::mem::swap(&mut self.prefix, &mut self.reduced_prefix);
+            self.prefix.set_step(self.reduced_chunk(step));
+            self.prefix.set_scale(step);
+        } else {
+            self.reduced_prefix.clear();
+        }
+        self.prefix.set_shared(self.reduced_prefix.bytes());
         let result = scoped_work(device, self.health.clone(), || {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pc_compose") });
             if self.timer.as_ref().is_some_and(timing::GpuTimer::busy) {
@@ -65,6 +95,11 @@ impl Compositor {
             }
             Ok(stats)
         });
+        if step > 1 {
+            std::mem::swap(&mut self.prefix, &mut self.reduced_prefix);
+        }
+        self.prefix.set_shared(0);
+        self.step = 1;
         if result.is_err() {
             self.discard_failed_work();
         }
@@ -81,6 +116,7 @@ impl Compositor {
         region: Rect,
         sink: &mut dyn FnMut(&mut wgpu::CommandEncoder, ChunkOut<'_>),
     ) -> Result<Stats, Unsupported> {
+        self.step = 1;
         let result = scoped_work(device, self.health.clone(), || self.encode_inner(device, queue, encoder, doc, region, sink, false));
         if result.is_err() {
             self.discard_failed_work();
@@ -88,10 +124,17 @@ impl Compositor {
         result
     }
 
+    /// Document pixels per chunk of a render at `step`: `step` times more than at full
+    /// resolution, so its output still fills (at most) one pool texture; never past a page.
+    fn reduced_chunk(&self, step: u32) -> u32 {
+        self.chunk.saturating_mul(step.max(1)).min(self.page)
+    }
+
     fn discard_failed_work(&mut self) {
         // Cache metadata advances while recording. A failed encoder may never execute its
         // texture uploads or effect maps, so none of those cached pixels can be trusted.
         self.prefix.clear();
+        self.reduced_prefix.clear();
         self.residents.clear();
         self.fx.clear();
         self.patterns.clear();
@@ -133,7 +176,8 @@ impl Compositor {
         flush: bool,
     ) -> Result<Stats, Unsupported> {
         let canvas = doc.bounds();
-        let region = region.intersect(&canvas);
+        let step = self.step.max(1);
+        let region = align_out(region, step).intersect(&canvas);
         let plan = plan(doc)?;
         self.check_fx(doc, &plan)?;
         self.pattern_mode = doc.pixel_format().mode;
@@ -143,12 +187,15 @@ impl Compositor {
             return Ok(stats);
         }
         let page = self.page;
+        // Document pixels per chunk: a reduced render's chunk covers `step` times more, so its
+        // output still fills (at most) one pool texture. Both are powers of two, as is the page.
+        let chunk = self.reduced_chunk(step);
         let mut cells = grid_rects(region, page);
         // Check every actual page cell before uploads, submissions or sink output. A later
         // cell can need more chunk records than the first; a failure must leave the device healthy.
         let buffer_limit = device.limits().max_buffer_size;
         for part in &cells {
-            uniform_buffer_len(grid_rect_count(*part, self.chunk)?, plan.passes.len(), buffer_limit)?;
+            uniform_buffer_len(grid_rect_count(*part, chunk)?, plan.passes.len(), buffer_limit)?;
         }
         if self.frame == 0 {
             // The first submission after device creation is dropped on some drivers (RADV),
@@ -169,6 +216,7 @@ impl Compositor {
         // for every render of this plan, so a layer's bits don't depend on the cache: renders
         // capture and resume only where a run starts.
         let runs = batch_runs(&plan);
+        // A reduced render reads and fills the reduced cache (`render_level` swaps it in).
         let checkpoint = if flush {
             let starts = run_starts(&runs);
             let resumable: Vec<_> = plan.checkpoints.iter().filter(|c| starts.get(c.pass_end).copied().unwrap_or(false)).copied().collect();
@@ -216,7 +264,7 @@ impl Compositor {
                 let window = pf.inflate(aprons.get(i).copied().unwrap_or(0)).intersect(&f.region);
                 self.sync_fx(device, queue, encoder, doc, f, (f.layer.id, Some(cell)), window, &mut stats)?;
             }
-            let chunks = grid_rects(part, self.chunk);
+            let chunks = grid_rects(part, chunk);
             stats.chunks += chunks.len();
             work += part.width() as u64 * part.height() as u64 * plan.passes.len() as u64;
             let mut batch = flush.then_some(&mut last_submit);

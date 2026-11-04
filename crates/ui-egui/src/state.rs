@@ -428,6 +428,11 @@ pub struct UiState {
     /// window state, never saved with the workspace.
     #[serde(skip)]
     pub touch: bool,
+    /// The touch layout in a narrow window, an iPad in portrait: a narrower dock column whose
+    /// groups other than Layers and Properties start collapsed to their tab strips. A window
+    /// state, never saved with the workspace.
+    #[serde(skip)]
+    pub narrow: bool,
     /// The compact layout's panel sheet, `[x, y, width, height]` in points, as last laid out.
     #[serde(skip)]
     pub compact_sheet: Option<[f32; 4]>,
@@ -593,6 +598,7 @@ impl Default for UiState {
             docking_reveal: None,
             compact: false,
             touch: false,
+            narrow: false,
             compact_sheet: None,
             compact_wide: None,
             color_panel: Default::default(),

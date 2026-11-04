@@ -3238,3 +3238,107 @@ fn dissolve_clipped_adjustment_matches_cpu() {
         diff_rect(&mut g, &d, Rect::new(250, 1, 270, 20), "clipped adjustment offset region").unwrap_or_else(|e| panic!("{e}"));
     }
 }
+
+/// A reduced render (`render_level`, the preview a Move drag shows when zoomed out) is the full
+/// composite point-sampled at the middle of every 2^level block (the last pixel of a partial block
+/// at the document's edge): masks, clipping, adjustments, dithered gradients, dissolve and layer
+/// effects alike, whole and paged, for the whole document and for an unaligned damage rect.
+#[test]
+fn reduced_renders_sample_the_full_composite_at_block_middles() {
+    let Some(mut g) = gpu() else { return };
+    let (w, h) = (1101u32, 333u32);
+    let mut d = fx_doc(w, h, SampleType::U8);
+    let mut top = noise_layer("top", PixelFormat::RGBA8, Rect::new(-30, 10, 900, 300), 91, 0.1);
+    top.mask = Some(mask(Rect::new(0, 0, 700, 333), 92, 0.4));
+    top.blend = BlendMode::Overlay;
+    d.layers.push(top);
+    let mut clip = noise_layer("clip", PixelFormat::RGBA8, Rect::new(200, 50, 650, 250), 93, 0.3);
+    clip.clipped = true;
+    d.layers.push(clip);
+    let stops = vec![(0.0, Color::rgb(0.9, 0.2, 0.1)), (1.0, Color::rgb(0.1, 0.3, 0.9))];
+    let mut grad = Fill::gradient(stops, 35.0, 0.8, GradientStyle::Radial, false);
+    if let Fill::Gradient { dither, .. } = &mut grad {
+        *dither = true;
+    }
+    let mut gl = Layer::new("grad", LayerContent::Fill(grad));
+    gl.opacity = 0.5;
+    gl.blend = BlendMode::SoftLight;
+    d.layers.push(gl);
+    let mut dis = noise_layer("dis", PixelFormat::RGBA8, Rect::new(800, 0, 1101, 200), 94, 0.2);
+    dis.blend = BlendMode::Dissolve;
+    dis.opacity = 0.6;
+    d.layers.push(dis);
+    let mut fx = blob("fx", d.pixel_format(), 520.0, 170.0, 60.0, [0.2, 0.6, 0.9]);
+    fx.effects.items = effect_cases().into_iter().find(|(n, _)| *n == "full stack").map(|(_, e)| e).unwrap();
+    d.layers.push(fx);
+    d.layers.push(Layer::new("inv", LayerContent::Adjustment(Adjustment::Invert)));
+    d.layers.last_mut().unwrap().opacity = 0.3;
+
+    let cpu = photocraft_compose::render(&d, d.bounds());
+    let at = |x: i32, y: i32| cpu.px[(y as u32 * w + x as u32) as usize];
+    for level in 1..=photocraft_gpu::MAX_LEVEL {
+        let s = 1i32 << level;
+        for rect in [d.bounds(), Rect::new(333, 77, 1001, 301)] {
+            for (label, comp) in [("whole", &mut g.comp), ("paged", &mut g.paged)] {
+                for pass in 0..2 {
+                    let (out, texels, stats) =
+                        photocraft_gpu::render_level_to_vec(comp, &g.device, &g.queue, &d, rect, level).unwrap_or_else(|e| panic!("{e}"));
+                    if pass == 1 && label == "whole" && rect == d.bounds() {
+                        assert!(stats.prefix_hits > 0, "level {level}: a repeated reduced render resumes from its own cache");
+                    }
+                    // The rect widened to whole blocks.
+                    assert_eq!((texels.x0, texels.y0), (rect.x0 / s, rect.y0 / s), "level {level} {label}");
+                    assert_eq!((texels.x1, texels.y1), ((rect.x1 + s - 1) / s, (rect.y1 + s - 1) / s), "level {level} {label}");
+                    let mut want = Vec::with_capacity(out.len());
+                    for ty in texels.y0..texels.y1 {
+                        for tx in texels.x0..texels.x1 {
+                            want.push(at((tx * s + s / 2).min(w as i32 - 1), (ty * s + s / 2).min(h as i32 - 1)));
+                        }
+                    }
+                    let worst = worst_diff(&want, &out);
+                    let tw = texels.width() as usize;
+                    assert!(
+                        worst.0 <= TOL,
+                        "level {level} {label} pass {pass} {rect:?}: diff {:.2}/255 at texel ({}, {}): cpu {:?} gpu {:?}",
+                        worst.0 * 255.0,
+                        texels.x0 + (worst.1 % tw) as i32,
+                        texels.y0 + (worst.1 / tw) as i32,
+                        want[worst.1],
+                        out[worst.1]
+                    );
+                }
+            }
+        }
+    }
+    // A drag: the layer near the top moves every frame; from the second frame on (the first
+    // captures below it), frames resume below it.
+    let top = d.layers.len() - 2;
+    let frame = |x: f32| {
+        let mut f = d.clone();
+        f.layers[top] = blob("fx", f.pixel_format(), x, 150.0, 60.0, [0.2, 0.6, 0.9]);
+        f.layers[top].effects = d.layers[top].effects.clone();
+        f
+    };
+    let frames = [frame(540.0), frame(560.0), frame(580.0)];
+    for level in 1..=photocraft_gpu::MAX_LEVEL {
+        let s = 1i32 << level;
+        photocraft_gpu::render_level_to_vec(&mut g.comp, &g.device, &g.queue, &d, d.bounds(), level).unwrap_or_else(|e| panic!("{e}"));
+        for (i, f) in frames.iter().enumerate() {
+            let (out, texels, stats) =
+                photocraft_gpu::render_level_to_vec(&mut g.comp, &g.device, &g.queue, f, f.bounds(), level).unwrap_or_else(|e| panic!("{e}"));
+            if i > 0 {
+                assert!(stats.prefix_hits > 0, "level {level} frame {i}: resumes below the moved layer");
+            }
+            let cpu = photocraft_compose::render(f, f.bounds());
+            let want: Vec<_> = (texels.y0..texels.y1)
+                .flat_map(|ty| (texels.x0..texels.x1).map(move |tx| (tx, ty)))
+                .map(|(tx, ty)| cpu.px[((ty * s + s / 2).min(h as i32 - 1) as u32 * w + (tx * s + s / 2).min(w as i32 - 1) as u32) as usize])
+                .collect();
+            let worst = worst_diff(&want, &out);
+            assert!(worst.0 <= TOL, "level {level} frame {i}: diff {:.2}/255 at {}", worst.0 * 255.0, worst.1);
+        }
+    }
+    // A full-resolution render afterwards is exact again (no state left over from the reduced ones).
+    check(&mut g, &d, "full render after reduced ones");
+    check(&mut g, &frames[2], "full render of the last frame");
+}

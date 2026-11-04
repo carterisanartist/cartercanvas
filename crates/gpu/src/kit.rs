@@ -34,7 +34,7 @@ impl Kit {
         }
         let mut data = vec![0u8; draws.len() * 2 * STRIDE as usize];
         for (i, d) in draws.iter().enumerate() {
-            let w = words(&[I(d.space[0]), I(d.space[1]), I(d.space[2]), I(d.space[3])]);
+            let w = words(&[I(d.space[0]), I(d.space[1]), I(d.space[2]), I(d.space[3]), I(d.space[2]), I(d.space[3]), I(1), I(0)]);
             data[2 * i * STRIDE as usize..][..w.len()].copy_from_slice(&w);
             data[(2 * i + 1) * STRIDE as usize..][..d.op.len()].copy_from_slice(&d.op);
         }

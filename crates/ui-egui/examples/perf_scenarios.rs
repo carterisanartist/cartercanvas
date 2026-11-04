@@ -155,8 +155,9 @@ impl Bench {
 
     /// Frame `i` of a Move tool drag of `layer` (#128): the canvas shows the document with the
     /// layer at the pointer (`layer_multi_cmds::moved`) and recomposites where it was in the
-    /// previous frame and where it is now (`move_ui::damage`).
-    fn drag_frame(&self, s: &Session, layer: u64, i: usize) -> Res<f64> {
+    /// previous frame and where it is now (`move_ui::damage`), at mip `level` (a canvas zoomed
+    /// out to fit draws the frame at the level it shows: 1 on a Mac or iPad, 2 on an iPhone).
+    fn drag_frame(&self, s: &Session, layer: u64, i: usize, level: u32) -> Res<f64> {
         let doc = s.active().ok_or("no document")?.doc.clone();
         let id = photocraft_doc::LayerId(layer);
         let all = photocraft_geom::Rect::new(i32::MIN / 2, i32::MIN / 2, i32::MAX / 2, i32::MAX / 2);
@@ -174,7 +175,7 @@ impl Bench {
                 if let (Some(from), Some(to)) = (pixels(&before), pixels(&shown)) {
                     g.hint_moved(vec![photocraft_gpu::MoveHint { layer: id, from, to, dx: d - prev, dy: d / 2 - prev / 2 }]);
                 }
-                g.refresh(doc.id.0, &shown, Some(damage), None);
+                g.refresh_at(doc.id.0, &shown, Some(damage), None, false, level);
                 let _ = rs.device.poll(eframe::wgpu::PollType::Wait { submission_index: None, timeout: None });
             }
             None => {
@@ -461,7 +462,7 @@ fn layered_scenarios(b: &mut Bench, sz: &Sizes) {
         exec(s, "layer.translate", json!({"layer": target, "dx": d, "dy": d / 2}))?;
         Ok(ms(t) + b.refresh(s, false)?)
     });
-    b.time("move tool drag frame, styled layer", &mut s, reps, true, |b, s, i| b.drag_frame(s, target, i));
+    b.time("move tool drag frame, styled layer", &mut s, reps, true, |b, s, i| b.drag_frame(s, target, i, 0));
     b.time("set layer opacity + refresh", &mut s, reps, true, |b, s, i| {
         let t = Instant::now();
         exec(s, "layer.setProps", json!({"layer": target, "opacity": if i % 2 == 0 { 0.6 } else { 0.9 }}))?;
@@ -543,10 +544,21 @@ fn layered_scenarios(b: &mut Bench, sz: &Sizes) {
     match full {
         Ok(full) => {
             let _ = b.refresh(&s, true);
-            b.time("move tool drag frame, full-canvas layer with drop shadow", &mut s, reps, true, |b, s, i| b.drag_frame(s, full, i));
+            b.time("move tool drag frame, full-canvas layer with drop shadow", &mut s, reps, true, |b, s, i| b.drag_frame(s, full, i, 0));
+            for level in [1, 2] {
+                let _ = b.refresh(&s, true);
+                let name = format!("move tool drag frame, full-canvas layer with drop shadow, fit zoom (level {level})");
+                b.time(&name, &mut s, reps, true, |b, s, i| b.drag_frame(s, full, i, level));
+            }
             let _ = exec(&mut s, "layer.layerStyle.clear", json!({"layer": full}));
             let _ = b.refresh(&s, true);
-            b.time("move tool drag frame, full-canvas layer", &mut s, reps, true, |b, s, i| b.drag_frame(s, full, i));
+            b.time("move tool drag frame, full-canvas layer", &mut s, reps, true, |b, s, i| b.drag_frame(s, full, i, 0));
+            for level in [1, 2] {
+                let _ = b.refresh(&s, true);
+                let name = format!("move tool drag frame, full-canvas layer, fit zoom (level {level})");
+                b.time(&name, &mut s, reps, true, |b, s, i| b.drag_frame(s, full, i, level));
+            }
+            let _ = b.refresh(&s, true);
             let _ = exec(&mut s, "layer.delete", json!({"layer": full}));
         }
         Err(e) => b.errors.push(("full-canvas styled layer".into(), e)),

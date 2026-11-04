@@ -9,6 +9,13 @@ pub(super) struct CanvasCallback {
     pub(super) params: ViewParams,
 }
 
+/// Sampling mode and level of detail at `scale` with no level finer than `min_lod` (a reduced
+/// composite's, see [`super::GpuCanvas::composite_level`]): trilinear from that level then.
+pub(super) fn filter_mode_from(scale: f32, min_lod: u32) -> (f32, f32) {
+    let (mode, lod) = filter_mode(scale);
+    if min_lod == 0 { (mode, lod) } else { (0.0, lod.max(min_lod as f32)) }
+}
+
 /// Sampling mode: 0 trilinear, 1 bilinear, 2 anti-aliased nearest.
 pub(super) fn filter_mode(scale: f32) -> (f32, f32) {
     if scale < 0.999 {
@@ -65,10 +72,10 @@ impl CanvasCallback {
         ([ox, oy], scale)
     }
 
-    fn uniforms(&self, screen: [u32; 2], ppp: f32, out_linear: bool, style: &CanvasStyle) -> [f32; VIEW_FLOATS] {
+    fn uniforms(&self, screen: [u32; 2], ppp: f32, out_linear: bool, style: &CanvasStyle, min_lod: u32) -> [f32; VIEW_FLOATS] {
         let p = &self.params;
         let (origin, scale) = self.placement(ppp);
-        let (mode, lod) = filter_mode(scale);
+        let (mode, lod) = filter_mode_from(scale, min_lod);
         // The pixel grid shows above 500% (the constants are shared with the CPU path,
         // pixel_grid.rs). `p.zoom` is screen points per document pixel; the shared threshold is
         // in device pixels, so scale by the display's pixels per point.
@@ -136,7 +143,8 @@ impl CallbackTrait for CanvasCallback {
         if !res.health.is_ok() {
             return Vec::new();
         }
-        let data = self.uniforms(screen.size_in_pixels, screen.pixels_per_point, res.out_linear, &res.style);
+        let min_lod = res.docs.get(&self.params.doc).filter(|d| d.size == self.params.doc_size).and_then(|d| d.reduced).map_or(0, |r| r.level);
+        let data = self.uniforms(screen.size_in_pixels, screen.pixels_per_point, res.out_linear, &res.style, min_lod);
         let (bgl, sampler) = (&res.view_bgl, &res.sampler);
         let v = res.views.entry(self.params.view_key).or_insert_with(|| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {

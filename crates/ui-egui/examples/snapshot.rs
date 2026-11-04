@@ -17,6 +17,10 @@
 //! `--monitor 1366x768 --window-top 31` simulates the display the window is on (in points) and
 //! where its content starts on it, e.g. a window running under a Windows taskbar.
 //!
+//! `--touch` lays the UI out as the iPad and iPhone apps do (the Carterware theme, touch-sized
+//! controls, the touch dock); add `--compact` for the phone layout. `--size` is then in the
+//! app's UI points (the screen's points divided by its touch zoom: 1.2 on an iPad, 1.1 on a phone).
+//!
 //! `--script` is a JSON array of `[method, params]` control-protocol calls (see
 //! docs/control-protocol.md), applied in order with a few frames between them.
 //! `--right-click-at X,Y` opens a screen-space context menu after the script, including panel
@@ -69,6 +73,8 @@ fn main() {
     // `--background-jobs`: long commands run as background jobs, as in the desktop app (#210).
     let background_jobs = args.iter().any(|a| a == "--background-jobs");
     let custom_titlebar = args.iter().any(|a| a == "--custom-titlebar");
+    let touch = args.iter().any(|a| a == "--touch");
+    let compact = args.iter().any(|a| a == "--compact");
     // `--settle-ms N`: keep rendering frames for N ms before the capture (e.g. mid-job).
     let settle_ms: u64 = arg(&args, "--settle-ms").and_then(|s| s.parse().ok()).unwrap_or(0);
     let mut render_options = eframe::egui_wgpu::RendererOptions::PREDICTABLE;
@@ -95,6 +101,11 @@ fn main() {
             }
             app.background_jobs = background_jobs;
             app.custom_titlebar = custom_titlebar;
+            if touch || compact {
+                app.set_theme(&cc.egui_ctx, photocraft_ui_egui::theme::ThemeKind::Carterware);
+                app.set_touch(&cc.egui_ctx, true);
+                app.set_compact(compact);
+            }
             // `--safe-gpu`: the CPU canvas, as the desktop app's `--safe-gpu` launch.
             if safe_gpu {
                 app.perf.gpu_info.selected = "cpu".into();

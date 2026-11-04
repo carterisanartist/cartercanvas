@@ -71,6 +71,9 @@ pub struct Compositor {
     residents: HashMap<ResKey, Resident>,
     fx: HashMap<FxKey, FxEntry>,
     prefix: prefix::Prefix,
+    /// The composite cache of reduced renders, swapped in for them; it shares `prefix`'s budget
+    /// and is dropped by the next full-resolution render.
+    reduced_prefix: prefix::Prefix,
     /// Effect temporaries (R32F, region sized) and the frame they were last used.
     temps: Vec<(Tex, u64)>,
     patterns: HashMap<String, CachedPattern>,
@@ -89,6 +92,8 @@ pub struct Compositor {
     page: u32,
     /// Chunk side (divides `page`).
     chunk: u32,
+    /// Document pixels per output texel of the render under way ([`Compositor::render_level`]).
+    step: u32,
     resident_budget: u64,
     /// GPU memory the effect-map cache may hold ([`FX_BUDGET`] or less).
     fx_budget: u64,
@@ -151,7 +156,7 @@ mod textures;
 use batch::{BATCH, batch_kernel, batch_op_words, batch_runs, op_words, run_starts, tile_grid};
 #[cfg(test)]
 use consts::OP_UNIFORM;
-pub use consts::{ACC_FORMAT, CHUNK, FX_BUDGET, PAGE, PATTERN_BUDGET, PATTERN_IDLE_FRAMES, RESIDENT_BUDGET};
+pub use consts::{ACC_FORMAT, CHUNK, FX_BUDGET, MAX_LEVEL, PAGE, PATTERN_BUDGET, PATTERN_IDLE_FRAMES, RESIDENT_BUDGET};
 use convert::W;
 #[cfg(test)]
 use convert::{CONVERT_BATCH, colour_managed, convert_tile, convert_tiles, rgb_gray16_to_f16, rgb_gray32_to_f16};
@@ -163,7 +168,7 @@ use paging::first_error;
 #[cfg(test)]
 use paging::{lru_victims, uniform_buffer_len};
 #[cfg(not(target_arch = "wasm32"))]
-pub use readback::{render_to_vec, render_to_vec_stats};
+pub use readback::{render_level_to_vec, render_to_vec, render_to_vec_stats};
 #[cfg(test)]
 use textures::TexKind;
 use textures::{CachedPattern, FxEntry, FxKey, ResKey, Resident, Tex};

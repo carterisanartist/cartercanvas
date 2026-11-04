@@ -448,7 +448,25 @@ pub(crate) fn effect_reach(layers: &[photocraft_doc::Layer]) -> i32 {
 /// GPU path: make sure document `idx` is current in the GPU canvas. Edits draw their damage;
 /// unchanged lower-stack composites can be reused by the compositor inside that region.
 /// Returns false if there is no GPU canvas.
+#[cfg(test)]
 pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, visible: DRect) -> bool {
+    ensure_gpu_at(app, ctx, idx, visible, 1.0)
+}
+
+/// The mip level a Move drag frame is composited at when the canvas shows `zoom` device pixels
+/// per document pixel: the finest level the canvas samples there (`gpu_canvas::filter_mode`),
+/// so a frame zoomed out to fit costs a quarter (or a sixteenth…) of the pixels. 0 at 100% and
+/// closer, where every pixel shows.
+pub(super) fn drag_level(zoom: f32) -> u32 {
+    if !(zoom.is_finite() && zoom > 0.0 && zoom < 1.0) {
+        return 0;
+    }
+    ((-zoom.log2() + 1e-4).floor().max(0.0) as u32).min(photocraft_gpu::MAX_LEVEL)
+}
+
+/// [`ensure_gpu`] for a canvas at `zoom` device pixels per document pixel: a Move drag's frames
+/// are composited at the [`drag_level`] it shows, and the release draws full resolution.
+pub(super) fn ensure_gpu_at(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usize, visible: DRect, zoom: f32) -> bool {
     let Some(gpu) = app.gpu.clone() else { return false };
     let Some((revision, last_damage, id)) = app
         .session
@@ -483,6 +501,10 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
         damage = Some(crate::adjust_preview::live_switch_damage(app, raw_key, r, visible));
     }
     let preview_key = raw_key ^ display_key;
+    let level = if crate::move_ui::is_preview_key(raw_key) { drag_level(zoom) } else { 0 };
+    // What reduced drag frames left at low resolution: redrawn by the first full-resolution
+    // refresh (the release's, or a cancelled drag's).
+    let stale = if level == 0 { gpu.reduced_stale(id.0) } else { None };
     // The Navigator may draw this texture while it holds the plain document or a drag preview
     // that updates the full texture (not an adjustment preview composited only where the view is).
     if raw_key == 0 || navigator_waits_for_drag(app, idx) {
@@ -508,6 +530,14 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     });
     let present = cache.on_gpu && gpu.has(id.0, size);
     let current = cache.revision == revision && cache.preview_key == preview_key;
+    if let Some(s) = stale {
+        damage = match damage {
+            Some(d) => Some(d.union(&s)),
+            None if present && current => Some(s),
+            // Not current and no damage: everything is redrawn anyway.
+            None => None,
+        };
+    }
     // GPU Memory or Memory Usage changed with nothing to redraw: the new budget, and whether the
     // layers fit it, show at once (the status bar's GPU Memory Full).
     if present && app.perf.gpu_budget_allowance != budget_allowance(app) {
@@ -521,7 +551,7 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
         let fit = gpu.measure_fit(&doc).unwrap_or(crate::gpu_canvas::LayerFit { doc: id.0, needed: 0, budget: 0 });
         crate::render_path::layer_fit(app, fit);
     }
-    if present && current {
+    if present && current && stale.is_none() {
         // An adjustment preview composited where the view was: catch up where it moved to.
         if let Some(r) = crate::adjust_preview::uncovered(app, id, raw_key, visible) {
             let r = gpu.refresh(id.0, &doc, Some(r), display.as_deref());
@@ -553,7 +583,7 @@ pub(super) fn ensure_gpu(app: &mut PhotocraftApp, ctx: &egui::Context, idx: usiz
     let partial = present && damage.is_some();
     gpu_budget(app, &gpu, idx, partial, visible);
     let defer = crate::background_redraw::enabled(app);
-    let r = gpu.refresh_with(id.0, &doc, if partial { damage } else { None }, display.as_deref(), defer);
+    let r = gpu.refresh_at(id.0, &doc, if partial { damage } else { None }, display.as_deref(), defer, level);
     app.perf.gpu_layer_fit = gpu.layer_fit();
     if r.kind == "lost" || r.kind == crate::gpu_canvas::REFRESH_OVER_BUDGET {
         // The device is gone (`gpu_status` then drops the GPU canvas) or the canvas is over the

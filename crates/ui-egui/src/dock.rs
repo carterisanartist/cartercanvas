@@ -186,6 +186,10 @@ pub struct DockLayout {
     /// follow it in their default order. Anything unreadable falls back to the defaults.
     #[serde(rename = "tabOrder", alias = "tab_order", deserialize_with = "lenient_tab_order")]
     pub tab_order: BTreeMap<Group, Vec<String>>,
+    /// Groups the narrow touch layout shows collapsed ([`DockLayout::narrow`]) until they are
+    /// expanded or the window is wide again. Never saved: the saved state is `collapsed`.
+    #[serde(skip)]
+    pub(crate) narrowed: Vec<Group>,
 }
 
 /// Read `tabOrder` keeping what makes sense: unknown groups, non-list values and non-string names
@@ -275,13 +279,25 @@ impl DockLayout {
     }
 
     pub fn is_collapsed(&self, g: Group) -> bool {
-        self.collapsed.contains(&g)
+        self.collapsed.contains(&g) || self.narrowed.contains(&g)
     }
 
     pub fn set_collapsed(&mut self, g: Group, on: bool) {
         self.collapsed.retain(|c| *c != g);
+        self.narrowed.retain(|c| *c != g);
         if on {
             self.collapsed.push(g);
+        }
+    }
+
+    /// Shows `groups` collapsed for the narrow touch layout, leaving their saved state alone;
+    /// an empty list ends it. Groups already collapsed stay as they are.
+    pub(crate) fn narrow(&mut self, groups: impl IntoIterator<Item = Group>) {
+        self.narrowed.clear();
+        for g in groups {
+            if !self.collapsed.contains(&g) && !self.narrowed.contains(&g) {
+                self.narrowed.push(g);
+            }
         }
     }
 
@@ -438,6 +454,11 @@ pub fn apply(app: &mut PhotocraftApp, v: &Value) {
     }
     if let Some(d) = v.get("dock").and_then(|d| serde_json::from_value(d.clone()).ok()) {
         app.ui.dock = d;
+    }
+    if app.ui.narrow {
+        // The narrow touch layout collapses the new workspace's groups as it did the old one's.
+        app.ui.narrow = false;
+        app.set_narrow(true);
     }
     crate::panel_docking::sync_visibility(app);
     app.ui.timeline.open = v.get("timelineOpen").and_then(Value::as_bool).unwrap_or(false);

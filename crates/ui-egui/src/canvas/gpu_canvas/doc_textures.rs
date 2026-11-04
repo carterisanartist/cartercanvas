@@ -1,5 +1,5 @@
 use super::budget::canvas_texture_bytes;
-use super::resources::{DocTextures, Resources, Tile, f32_bytes};
+use super::resources::{DocTextures, Reduced, Resources, Tile, f32_bytes};
 use super::texels::texel_bytes;
 use super::{Ordering, WHOLE_MIP_SIDE, wgpu};
 
@@ -99,7 +99,7 @@ impl DocTextures {
                 tiles.push(Tile { rect: [tx, ty, w, h], texture, levels, bind_group, _uniform: uniform });
             }
         }
-        Self { size, format, tiles }
+        Self { size, format, tiles, reduced: None }
     }
 
     /// Write `size` pixels at document `origin` from `texels` (in the texture format, row stride
@@ -128,18 +128,45 @@ impl DocTextures {
         }
     }
 
+    /// A reduced composite drew level `level` inside document rect `r`.
+    pub(super) fn note_reduced(&mut self, level: u32, r: [u32; 4]) {
+        self.reduced = Some(match self.reduced {
+            Some(p) => Reduced { level: p.level.max(level), stale: union(p.stale, r) },
+            None => Reduced { level, stale: r },
+        });
+    }
+
+    /// Level 0 was redrawn (mips included) inside document rect `r`: once that covers what
+    /// reduced composites left stale, every level is current again.
+    pub(super) fn note_full(&mut self, r: [u32; 4]) {
+        if self.reduced.is_some_and(|p| covers(r, p.stale)) {
+            self.reduced = None;
+        }
+    }
+
     /// Rebuild the mip chain inside document rect `r` (x0, y0, x1, y1) with 2×2 box filtering.
     pub(super) fn regenerate_mips(&self, device: &wgpu::Device, queue: &wgpu::Queue, res: &Resources, r: [u32; 4]) {
+        self.regenerate_mips_from(device, queue, res, r, 0);
+    }
+
+    /// [`DocTextures::regenerate_mips`] for the levels below `from`, which was drawn inside `r`
+    /// (a reduced composite draws level `from` itself).
+    pub(super) fn regenerate_mips_from(&self, device: &wgpu::Device, queue: &wgpu::Queue, res: &Resources, r: [u32; 4], from: u32) {
         let Some(mip_pipeline) = res.mip_pipeline(self.format) else { return };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pc_mips") });
         for t in &self.tiles {
             let [tx, ty, tw, th] = t.rect;
             let (mut x0, mut y0, mut x1, mut y1) = (r[0].max(tx), r[1].max(ty), r[2].min(tx + tw), r[3].min(ty + th));
+            if x0 >= x1 || y0 >= y1 || from as usize >= t.levels.len() {
+                continue;
+            }
+            let (fw, fh) = ((tw >> from).max(1), (th >> from).max(1));
+            let s = 1u32 << from;
+            (x0, y0, x1, y1) = (((x0 - tx) / s).min(fw), ((y0 - ty) / s).min(fh), (x1 - tx).div_ceil(s).min(fw), (y1 - ty).div_ceil(s).min(fh));
             if x0 >= x1 || y0 >= y1 {
                 continue;
             }
-            (x0, y0, x1, y1) = (x0 - tx, y0 - ty, x1 - tx, y1 - ty);
-            for level in 1..t.levels.len() {
+            for level in from as usize + 1..t.levels.len() {
                 let (lw, lh) = ((tw >> level).max(1), (th >> level).max(1));
                 [x0, y0, x1, y1] = mip_damage([x0, y0, x1, y1], lw, lh);
                 let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -203,4 +230,13 @@ impl DocTextures {
         }
         queue.submit([encoder.finish()]);
     }
+}
+
+fn union(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+/// Does rect `outer` contain rect `inner` (both x0, y0, x1, y1; an empty `inner` always fits)?
+pub(super) fn covers(outer: [u32; 4], inner: [u32; 4]) -> bool {
+    inner[0] >= inner[2] || inner[1] >= inner[3] || (outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3])
 }

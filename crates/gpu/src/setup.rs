@@ -123,6 +123,7 @@ impl Compositor {
             residents: HashMap::new(),
             fx: HashMap::new(),
             prefix: prefix::Prefix::default(),
+            reduced_prefix: prefix::Prefix::default(),
             temps: Vec::new(),
             patterns: HashMap::new(),
             pattern_mode: photocraft_color::ColorMode::Rgb,
@@ -132,6 +133,7 @@ impl Compositor {
             device_max: device.limits().max_texture_dimension_2d,
             page: PAGE,
             chunk: CHUNK,
+            step: 1,
             resident_budget: RESIDENT_BUDGET,
             fx_budget: (FX_BUDGET as u64).saturating_sub(prefix::MAX_BYTES),
             layer_need: 0,
@@ -180,6 +182,7 @@ impl Compositor {
         self.fx.clear();
         self.temps.clear();
         self.prefix.clear();
+        self.reduced_prefix.clear();
     }
 
     /// The page side layer surfaces are stored in.
@@ -210,6 +213,7 @@ impl Compositor {
     pub fn set_memory_budget(&mut self, bytes: u64) {
         let caches = (FX_BUDGET as u64).min(bytes / 4);
         self.prefix.set_budget((caches / 2).min(prefix::MAX_BYTES));
+        self.reduced_prefix.set_budget(self.prefix.budget());
         self.fx_budget = caches.saturating_sub(self.prefix.budget());
         self.resident_budget = bytes.saturating_sub(caches);
         self.lent = 0;
@@ -249,9 +253,10 @@ impl Compositor {
         self.resident_budget.saturating_add(self.fx_budget).saturating_add(self.prefix.budget())
     }
 
-    /// Bytes held by reusable lower-stack chunks, within the overall cache allowance.
+    /// Bytes held by reusable lower-stack chunks (reduced renders' too: they share the
+    /// allowance), within the overall cache allowance.
     pub fn composite_cache_bytes(&self) -> u64 {
-        self.prefix.bytes()
+        self.prefix.bytes().saturating_add(self.reduced_prefix.bytes())
     }
 
     /// Cap lower-stack reuse (default at most 512 MiB); zero disables it. The released allowance
@@ -259,6 +264,7 @@ impl Compositor {
     pub fn set_composite_cache_budget(&mut self, bytes: u64) {
         let caches = self.fx_budget.saturating_add(self.prefix.budget());
         self.prefix.set_budget(bytes.min(caches));
+        self.reduced_prefix.set_budget(self.prefix.budget());
         self.fx_budget = caches.saturating_sub(self.prefix.budget());
     }
 
@@ -393,6 +399,7 @@ impl Compositor {
         self.fx.retain(|_, e| e.doc != doc);
         self.patterns.retain(|_, p| p.doc != doc);
         self.prefix.forget(doc);
+        self.reduced_prefix.forget(doc);
     }
 
     /// [`Self::forget_doc`] for every document `keep` rejects: what the compositor holds for
@@ -405,6 +412,7 @@ impl Compositor {
             .chain(self.fx.values().map(|e| e.doc))
             .chain(self.patterns.values().map(|p| p.doc))
             .chain(self.prefix.doc())
+            .chain(self.reduced_prefix.doc())
             .filter(|d| !keep(*d))
             .collect();
         gone.sort_by_key(|d| d.0);
@@ -424,6 +432,7 @@ impl Compositor {
             .chain(self.fx.values().map(|e| e.doc))
             .chain(self.patterns.values().map(|p| p.doc))
             .chain(self.prefix.doc())
+            .chain(self.reduced_prefix.doc())
             .collect();
         docs.sort_by_key(|d| d.0);
         docs.dedup();

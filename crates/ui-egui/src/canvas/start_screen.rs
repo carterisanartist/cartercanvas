@@ -19,7 +19,7 @@ pub(super) fn start_screen(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     paint_dots(ui, area, app.session.prefs().interface.show_canvas_dots);
     open_on_double_click(app, ui, area);
     // A phone or tablet gets the touch Home screen: Photos first, recent work as pictures.
-    if app.ui.compact || app.services.photos {
+    if app.ui.compact || app.ui.touch || app.services.photos {
         super::home_touch::touch_home(app, ui, area);
         return;
     }
@@ -161,10 +161,10 @@ pub(super) fn home_title(ui: &egui::Ui, width: f32) -> HomeTitle {
     HomeTitle { title: layout(alone), by, stacked: true }
 }
 
-/// A phone's window is the whole screen, so its hint leads with Files; Wayland has no native file
-/// drops (winit 0.30, #386), so the hint offers File › Open and paste.
+/// A phone's or tablet's window is the whole screen, so its hint leads with Files; Wayland has no
+/// native file drops (winit 0.30, #386), so the hint offers File › Open and paste.
 pub(super) fn start_screen_drop_hint(app: &PhotocraftApp) -> std::borrow::Cow<'static, str> {
-    if app.ui.compact {
+    if app.ui.compact || app.ui.touch {
         tl!("Open a photo or PSD from Files, or drag one in from another app.").into()
     } else if app.services.is_wayland {
         crate::i18n::fmt(tl!("Use File › Open, or paste a copied image with {paste}."), &[("paste", &crate::notices::paste_hint(app))]).into()

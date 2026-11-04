@@ -57,7 +57,7 @@ use budget::{NVIDIA_VENDOR, bounded_output, drm_video_memory, parse_nvidia_smi};
 use budget::{detect_physical_memory, detect_video_memory};
 use callback::CanvasCallback;
 #[cfg(test)]
-use callback::{filter_mode, map_doc_px, tile_screen_aabb};
+use callback::{filter_mode, filter_mode_from, map_doc_px, tile_screen_aabb};
 use doc_textures::init_buffer;
 #[cfg(test)]
 use doc_textures::{mip_count, mip_damage};
@@ -520,6 +520,9 @@ impl GpuCanvas {
         let Some(d) = res.docs.get(&doc) else { return };
         d.write(queue, [0, 0], size, size[0], texels);
         d.regenerate_mips(device, queue, res, [0, 0, size[0], size[1]]);
+        if let Some(d) = res.docs.get_mut(&doc) {
+            d.reduced = None;
+        }
     }
 
     /// Replace a rectangle `origin..origin+size` of an uploaded document with premultiplied texels
@@ -542,8 +545,12 @@ impl GpuCanvas {
         if size[0] == 0 || size[1] == 0 {
             return true;
         }
+        let r = [origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]];
         d.write(queue, origin, size, size[0], texels);
-        d.regenerate_mips(device, queue, res, [origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]]);
+        d.regenerate_mips(device, queue, res, r);
+        if let Some(d) = res.docs.get_mut(&doc) {
+            d.note_full(r);
+        }
         true
     }
 
@@ -591,6 +598,22 @@ impl GpuCanvas {
         region: photocraft_geom::Rect,
         encode_srgb: bool,
     ) -> Result<photocraft_gpu::Stats, photocraft_gpu::Unsupported> {
+        self.composite_level(doc, region, encode_srgb, 0)
+    }
+
+    /// [`GpuCanvas::composite`] at mip `level` (at most [`photocraft_gpu::MAX_LEVEL`]): one
+    /// texel per 2^level-pixel square, drawn straight into that level of the display texture, so
+    /// a Move drag frame seen zoomed out costs 4^level times fewer pixels. The finer levels go
+    /// stale inside `region` and the canvas samples none of them until a full-resolution refresh
+    /// covers it (every refresh at level 0 widens itself to do that). Level 0 when the texture is
+    /// new or its tiles don't start on the level's grid.
+    pub fn composite_level(
+        &self,
+        doc: &photocraft_doc::Document,
+        region: photocraft_geom::Rect,
+        encode_srgb: bool,
+        level: u32,
+    ) -> Result<photocraft_gpu::Stats, photocraft_gpu::Unsupported> {
         let (device, queue) = (&self.rs.device, &self.rs.queue);
         let size = [doc.size.width, doc.size.height];
         if size[0] == 0 || size[1] == 0 {
@@ -632,7 +655,20 @@ impl GpuCanvas {
         let key = doc.id.0;
         let format = self.format_for(doc.depth, size);
         let fresh = res.docs.get(&key).is_none_or(|d| d.size != size || d.format != format);
-        let region = if fresh { doc.bounds() } else { region.intersect(&doc.bounds()) };
+        let mut region = if fresh { doc.bounds() } else { region.intersect(&doc.bounds()) };
+        let level = level.min(photocraft_gpu::MAX_LEVEL);
+        let level = if fresh || !self.tile.is_multiple_of(1 << level) { 0 } else { level };
+        // Never finer than a pending reduced frame: the canvas samples none of those levels, and
+        // their texels beside this region are stale, so mips built from them would be too.
+        let level = match res.docs.get(&key).and_then(|d| d.reduced) {
+            Some(p) if level > 0 => level.max(p.level),
+            _ => level,
+        };
+        if level == 0
+            && let Some(p) = res.docs.get(&key).and_then(|d| d.reduced)
+        {
+            region = region.union(&rect_of(p.stale)).intersect(&doc.bounds());
+        }
         // Checked before allocating a new canvas texture only: `render` plans (and refuses) itself.
         if fresh && let Err(e) = comp.supports(doc) {
             res.compositor = Some(comp);
@@ -670,14 +706,23 @@ impl GpuCanvas {
         // Last-resort guard: a wgpu panic (e.g. polling a device lost mid-refresh) marks the
         // device lost instead of taking the app and its documents down.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            comp.render(device, queue, doc, region, |enc, out| {
+            comp.render_level(device, queue, doc, region, level, |enc, out| {
+                let s = out.step.max(1) as i32;
                 for t in &d.tiles {
+                    let Some(target) = t.levels.get(level as usize) else { continue };
                     let [tx, ty, tw, th] = t.rect.map(|v| v as i32);
                     let r = out.rect.intersect(&photocraft_geom::Rect::from_xywh(tx, ty, tw as u32, th as u32));
                     if r.is_empty() {
                         continue;
                     }
-                    let offset = [out.rect.x0 - tx, out.rect.y0 - ty, i32::from(encode_srgb), keep_hdr];
+                    // The level's texels this chunk covers (a level is floor(size / 2^level) wide).
+                    let (lw, lh) = ((tw >> level).max(1), (th >> level).max(1));
+                    let (sx0, sy0) = ((r.x0 - tx).div_euclid(s), (r.y0 - ty).div_euclid(s));
+                    let (sx1, sy1) = (((r.x1 - tx + s - 1).div_euclid(s)).min(lw), ((r.y1 - ty + s - 1).div_euclid(s)).min(lh));
+                    if sx0 >= sx1 || sy0 >= sy1 {
+                        continue;
+                    }
+                    let offset = [(out.rect.x0 - tx).div_euclid(s), (out.rect.y0 - ty).div_euclid(s), i32::from(encode_srgb), keep_hdr];
                     let ubuf = init_buffer(device, "pc_encode", &offset.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(), wgpu::BufferUsages::UNIFORM);
                     let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("pc_encode"),
@@ -690,7 +735,7 @@ impl GpuCanvas {
                     let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("pc_encode"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &t.levels[0],
+                            view: target,
                             resolve_target: None,
                             depth_slice: None,
                             ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
@@ -702,7 +747,7 @@ impl GpuCanvas {
                     });
                     pass.set_pipeline(pipe);
                     pass.set_bind_group(0, &bg, &[]);
-                    pass.set_scissor_rect((r.x0 - tx) as u32, (r.y0 - ty) as u32, r.width(), r.height());
+                    pass.set_scissor_rect(sx0 as u32, sy0 as u32, (sx1 - sx0) as u32, (sy1 - sy0) as u32);
                     pass.draw(0..3, 0..1);
                 }
             })
@@ -718,7 +763,19 @@ impl GpuCanvas {
             None => result,
         };
         if result.is_ok() {
-            d.regenerate_mips(device, queue, res, [region.x0 as u32, region.y0 as u32, region.x1 as u32, region.y1 as u32]);
+            let s = 1i32 << level;
+            let drawn =
+                [region.x0.div_euclid(s) * s, region.y0.div_euclid(s) * s, (region.x1 + s - 1).div_euclid(s) * s, (region.y1 + s - 1).div_euclid(s) * s]
+                    .map(|v| v.max(0) as u32);
+            let drawn = [drawn[0], drawn[1], drawn[2].min(size[0]), drawn[3].min(size[1])];
+            d.regenerate_mips_from(device, queue, res, drawn, level);
+            if let Some(d) = res.docs.get_mut(&key) {
+                if level > 0 {
+                    d.note_reduced(level, drawn);
+                } else {
+                    d.note_full(drawn);
+                }
+            }
             if std::env::var_os("PHOTOCRAFT_GPU_SYNC").is_some() {
                 // Benchmarking: wait for the GPU so callers can time the whole refresh.
                 #[cfg(not(target_arch = "wasm32"))]
@@ -757,6 +814,22 @@ impl GpuCanvas {
         display: Option<&photocraft_engine::display_color::CanvasDisplay>,
         defer: bool,
     ) -> Refresh {
+        self.refresh_at(key, doc, damage, display, defer, 0)
+    }
+
+    /// [`GpuCanvas::refresh_with`], drawing `damage` at mip `level` when the wgpu compositor
+    /// takes it ([`GpuCanvas::composite_level`]: a Move drag frame seen zoomed out). A full
+    /// refresh, and every fallback to the CPU compositor, draws full resolution. A refresh at
+    /// level 0 also redraws what earlier reduced ones left stale.
+    pub fn refresh_at(
+        &self,
+        key: u64,
+        doc: &photocraft_doc::Document,
+        damage: Option<photocraft_geom::Rect>,
+        display: Option<&photocraft_engine::display_color::CanvasDisplay>,
+        defer: bool,
+        level: u32,
+    ) -> Refresh {
         if let Some(f) = self.fault() {
             // Nothing reaches the GPU any more; the app switches to the CPU canvas.
             return Refresh { kind: "lost", fallback: Some(CpuReason::from_fault(&f)), ..Default::default() };
@@ -773,7 +846,13 @@ impl GpuCanvas {
         let bounds = doc.bounds();
         let size = [doc.size.width, doc.size.height];
         let format = self.format_for(doc.depth, size);
-        let damage = damage.filter(|_| self.has(key, size) && self.format_of(key) == Some(format)).map(|r| r.intersect(&bounds));
+        let mut damage = damage.filter(|_| self.has(key, size) && self.format_of(key) == Some(format)).map(|r| r.intersect(&bounds));
+        let level = if damage.is_some() { level } else { 0 };
+        if level == 0
+            && let Some(stale) = self.reduced_stale(key)
+        {
+            damage = damage.map(|r| r.union(&stale).intersect(&bounds));
+        }
         let t0 = now_ms();
         let mut out = Refresh::default();
         if damage.is_some_and(|r| r.is_empty()) {
@@ -783,7 +862,8 @@ impl GpuCanvas {
         }
         let region = damage.unwrap_or(bounds);
         let encode_srgb = display.is_some_and(|d| d.encode_srgb);
-        let gpu = if key == doc.id.0 { self.composite(doc, region, encode_srgb) } else { Err(photocraft_gpu::Unsupported("preview texture".into())) };
+        let gpu =
+            if key == doc.id.0 { self.composite_level(doc, region, encode_srgb, level) } else { Err(photocraft_gpu::Unsupported("preview texture".into())) };
         match gpu {
             Ok(stats) => {
                 out.kind = if damage.is_some() { "gpu-rect" } else { "gpu-full" };
@@ -798,6 +878,9 @@ impl GpuCanvas {
         }
         let px = region.width() as u64 * region.height() as u64;
         if defer && px >= DEFER_PX && self.prepare_texture(key, doc).is_some() {
+            // The background redraw is handed this region, stale levels included
+            // (`textures::ensure_gpu` widens it too): it redraws them block by block.
+            self.forget_reduced(key);
             out.kind = REFRESH_DEFERRED;
             out.px = px;
             return out;
@@ -854,6 +937,30 @@ impl GpuCanvas {
             && let Some(d) = res.docs.get(&key)
         {
             d.regenerate_mips(device, queue, res, [0, 0, size[0], size[1]]);
+            if let Some(d) = res.docs.get_mut(&key) {
+                d.reduced = None;
+            }
+        }
+    }
+
+    /// The document rect whose finer mip levels reduced composites left stale
+    /// ([`GpuCanvas::composite_level`]), until a full-resolution refresh covers it.
+    pub fn reduced_stale(&self, key: u64) -> Option<photocraft_geom::Rect> {
+        let r = self.rs.renderer.read();
+        r.callback_resources.get::<Resources>()?.docs.get(&key)?.reduced.map(|p| rect_of(p.stale))
+    }
+
+    /// The coarsest mip level a reduced composite drew into document `key`'s texture, which is
+    /// the finest the canvas samples until a full-resolution refresh; 0 when none is pending.
+    pub fn reduced_level(&self, key: u64) -> u32 {
+        let r = self.rs.renderer.read();
+        r.callback_resources.get::<Resources>().and_then(|res| res.docs.get(&key)).and_then(|d| d.reduced).map_or(0, |p| p.level)
+    }
+
+    fn forget_reduced(&self, key: u64) {
+        let mut r = self.rs.renderer.write();
+        if let Some(d) = r.callback_resources.get_mut::<Resources>().and_then(|res| res.docs.get_mut(&key)) {
+            d.reduced = None;
         }
     }
 
@@ -1010,8 +1117,16 @@ impl GpuCanvas {
     }
 }
 
+/// Rect (x0, y0, x1, y1) in document pixels as a [`photocraft_geom::Rect`].
+fn rect_of(r: [u32; 4]) -> photocraft_geom::Rect {
+    let c = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+    photocraft_geom::Rect::new(c(r[0]), c(r[1]), c(r[2]), c(r[3]))
+}
+
 #[cfg(test)]
 mod mip_tests;
+#[cfg(test)]
+mod reduced_tests;
 
 #[cfg(test)]
 mod tests;

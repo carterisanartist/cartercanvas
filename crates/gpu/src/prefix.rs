@@ -13,6 +13,10 @@
 //! undo) then skips everything below it, and chunks a refresh doesn't reach keep serving their
 //! own, lower prefix meanwhile (#5286). A chunk moved by a partial capture holds only that
 //! rectangle afterwards: the rest of it misses once, like any fresh entry.
+//!
+//! Reduced renders ([`crate::Compositor::render_level`]) keep a second cache whose textures hold
+//! one texel per `scale`×`scale` block: their rectangles are block-aligned (or end at the
+//! canvas edge, the same way every time), so a texel always stands for the same block.
 use std::collections::HashMap;
 
 use photocraft_doc::{Document, Layer};
@@ -45,11 +49,15 @@ pub(crate) struct Prefix {
     bytes: u64,
     budget: u64,
     step: i32,
+    /// Document pixels per texel side (1, or a reduced render's step).
+    scale: u32,
+    /// Bytes the sibling cache holds within the same budget.
+    shared: u64,
 }
 
 impl Default for Prefix {
     fn default() -> Self {
-        Self { context: None, layers: Vec::new(), checkpoint: None, chunks: HashMap::new(), bytes: 0, budget: MAX_BYTES, step: 512 }
+        Self { context: None, layers: Vec::new(), checkpoint: None, chunks: HashMap::new(), bytes: 0, budget: MAX_BYTES, step: 512, scale: 1, shared: 0 }
     }
 }
 
@@ -97,6 +105,25 @@ impl Prefix {
             self.step = step;
             self.clear();
         }
+    }
+
+    /// Document pixels per texel side; a change drops every entry.
+    pub(crate) fn set_scale(&mut self, scale: u32) {
+        let scale = scale.max(1);
+        if scale != self.scale {
+            self.scale = scale;
+            self.clear();
+        }
+    }
+
+    /// Bytes the sibling cache holds: both share [`Self::budget`].
+    pub(crate) fn set_shared(&mut self, bytes: u64) {
+        self.shared = bytes;
+    }
+
+    /// Texels covering `n` document pixels.
+    fn texels(&self, n: u32) -> u32 {
+        n.div_ceil(self.scale)
     }
 
     /// The document the cached composite belongs to, if any.
@@ -165,7 +192,8 @@ impl Prefix {
     fn covered_by(&self, rect: Rect) -> Option<(&Chunk, (i32, i32))> {
         let cell = cell_of(rect, self.step);
         let chunk = self.chunks.get(&cell)?;
-        let offset = (rect.x0 - cell.x0, rect.y0 - cell.y0);
+        let s = self.scale as i32;
+        let offset = ((rect.x0 - cell.x0) / s, (rect.y0 - cell.y0) / s);
         chunk.covered.iter().any(|c| c.contains_rect(&rect)).then_some((chunk, offset))
     }
 
@@ -181,7 +209,7 @@ impl Prefix {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyTextureInfo { texture: dst, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::Extent3d { width: rect.width(), height: rect.height(), depth_or_array_layers: 1 },
+            wgpu::Extent3d { width: self.texels(rect.width()), height: self.texels(rect.height()), depth_or_array_layers: 1 },
         );
         true
     }
@@ -196,14 +224,15 @@ impl Prefix {
         }
         let cell = cell_of(rect, self.step);
         let bpp = if src.format() == wgpu::TextureFormat::Rgba32Float { 16 } else { 8 };
-        let cell_bytes = u64::from(cell.width()).saturating_mul(u64::from(cell.height())).saturating_mul(bpp);
+        let (cw, ch) = (self.texels(cell.width()), self.texels(cell.height()));
+        let cell_bytes = u64::from(cw).saturating_mul(u64::from(ch)).saturating_mul(bpp);
         if !self.chunks.contains_key(&cell) {
-            if cell_bytes == 0 || cell_bytes > self.budget.saturating_sub(self.bytes) {
+            if cell_bytes == 0 || cell_bytes > self.budget.saturating_sub(self.bytes).saturating_sub(self.shared) {
                 return;
             }
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("pc_compose_prefix"),
-                size: wgpu::Extent3d { width: cell.width().max(1), height: cell.height().max(1), depth_or_array_layers: 1 },
+                size: wgpu::Extent3d { width: cw.max(1), height: ch.max(1), depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -214,6 +243,9 @@ impl Prefix {
             self.bytes = self.bytes.saturating_add(cell_bytes);
             self.chunks.insert(cell, Chunk { tex, covered: Vec::new(), checkpoint, bytes: cell_bytes });
         }
+        let s = self.scale as i32;
+        let (ox, oy) = ((rect.x0 - cell.x0) / s, (rect.y0 - cell.y0) / s);
+        let (w, h) = (self.texels(rect.width()), self.texels(rect.height()));
         let Some(chunk) = self.chunks.get_mut(&cell) else { return };
         if chunk.checkpoint != checkpoint {
             // The render restored this chunk's old pixels earlier in the same encoder, so
@@ -228,7 +260,6 @@ impl Prefix {
         } else if chunk.covered.iter().any(|c| c.contains_rect(&rect)) {
             return; // already cached from an earlier frame
         }
-        let (ox, oy) = (rect.x0 - cell.x0, rect.y0 - cell.y0);
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo { texture: src, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyTextureInfo {
@@ -237,7 +268,7 @@ impl Prefix {
                 origin: wgpu::Origin3d { x: ox.unsigned_abs(), y: oy.unsigned_abs(), z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
-            wgpu::Extent3d { width: rect.width(), height: rect.height(), depth_or_array_layers: 1 },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         chunk.covered.push(rect);
         if chunk.covered.iter().any(|c| c == &cell) {

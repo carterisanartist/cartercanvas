@@ -5,9 +5,16 @@
 // single-channel maps over a layer's effect region instead (`chunk` = the region). The functions mirror `photocraft-compose`
 // (the CPU reference) operation for operation; keep them in sync.
 
+// A reduced render (`Compositor::render_level`) draws one texel per `step`×`step` document
+// pixels, the composite at the middle of each block (the last texel of a partial block samples the
+// block's last pixel): `size` is the target's size, `span` the document pixels it covers. Every
+// chunk pass reads its inputs at the same pixel, so this point-samples the full composite exactly.
 struct Chunk {
     origin: vec2<i32>,
     size: vec2<i32>,
+    span: vec2<i32>,
+    step: i32,
+    _pad: i32,
 };
 
 struct Op {
@@ -82,7 +89,9 @@ fn vs(@builtin(vertex_index) vi: u32) -> VOut {
 }
 
 fn local(pos: vec4<f32>) -> vec2<i32> { return vec2<i32>(floor(pos.xy)); }
-fn doc_px(p: vec2<i32>) -> vec2<i32> { return chunk.origin + p; }
+fn doc_px(p: vec2<i32>) -> vec2<i32> {
+    return chunk.origin + min(p * chunk.step + vec2(chunk.step / 2), chunk.span - vec2(1));
+}
 
 fn inside(p: vec2<i32>, size: vec2<i32>) -> bool {
     return p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y;

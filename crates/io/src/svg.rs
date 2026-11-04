@@ -466,7 +466,33 @@ pub fn import_svg(name: &str, bytes: &[u8]) -> Result<ImportResult, IoError> {
 /// Opens an SVG while rasterising any subtrees deeper than `max_group_depth` into single pixel
 /// layers. The document's hard nesting limit remains [`MAX_GROUP_DEPTH`].
 pub fn import_svg_with_group_depth(name: &str, bytes: &[u8], max_group_depth: usize) -> Result<ImportResult, IoError> {
-    import_parsed(name, parse(bytes)?, max_group_depth)
+    on_svg_stack(|| import_parsed(name, parse(bytes)?, max_group_depth))
+}
+
+/// Stack for reading and drawing a drawing. The XML parser, usvg's converter and resvg recurse
+/// once per nesting level, several KB a level in an optimised build, so [`MAX_XML_DEPTH`] levels
+/// (a drawing and its embedded SVGs together) overflow a 1 MB stack: an abort no guard catches.
+/// The caller's thread can be that small (iOS gives the main thread 1 MB, others 512 KB). Only
+/// the pages a drawing touches are committed.
+const SVG_STACK_BYTES: usize = 32 << 20;
+
+/// Runs `f` on a thread with [`SVG_STACK_BYTES`] of stack, whatever thread calls.
+#[cfg(not(target_arch = "wasm32"))]
+fn on_svg_stack<T: Send>(f: impl FnOnce() -> Result<T, IoError> + Send) -> Result<T, IoError> {
+    std::thread::scope(|s| {
+        let reader = std::thread::Builder::new()
+            .name("svg".into())
+            .stack_size(SVG_STACK_BYTES)
+            .spawn_scoped(s, f)
+            .map_err(|e| IoError::Svg(format!("could not start reading the SVG: {e}")))?;
+        reader.join().map_err(|_| IoError::Svg("reading the SVG failed unexpectedly".into()))?
+    })
+}
+
+/// The web has no threads; its stack is set when the app is linked.
+#[cfg(target_arch = "wasm32")]
+fn on_svg_stack<T>(f: impl FnOnce() -> Result<T, IoError>) -> Result<T, IoError> {
+    f()
 }
 
 fn import_parsed(name: &str, parsed: Parsed, max_group_depth: usize) -> Result<ImportResult, IoError> {
@@ -505,6 +531,10 @@ fn import_parsed_with_budget(name: &str, parsed: Parsed, max_group_depth: usize,
 /// The whole drawing rendered at `scale` (1 = its own size), as a straight-alpha RGBA buffer at
 /// the origin. Smart objects use it to stay sharp at any placement.
 pub fn rasterize(bytes: &[u8], scale: f32) -> Result<photocraft_compose::Buffer, IoError> {
+    on_svg_stack(|| rasterize_here(bytes, scale))
+}
+
+fn rasterize_here(bytes: &[u8], scale: f32) -> Result<photocraft_compose::Buffer, IoError> {
     let tree = parse(bytes)?.tree;
     let cv = canvas(&tree, &mut Vec::new());
     let pixmap = render(&tree, cv.scale * scale.clamp(1.0 / 64.0, 64.0))?;
@@ -517,6 +547,10 @@ pub fn rasterize(bytes: &[u8], scale: f32) -> Result<photocraft_compose::Buffer,
 /// [`MAX_RASTER_PIXELS`] in all: its width, height and straight-alpha RGBA8 pixels. Paste uses it
 /// for a drawing copied as SVG markup.
 pub fn rasterize_rgba8(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), IoError> {
+    on_svg_stack(|| rasterize_rgba8_here(bytes))
+}
+
+fn rasterize_rgba8_here(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), IoError> {
     let tree = parse(bytes)?.tree;
     let cv = canvas(&tree, &mut Vec::new());
     let (w, h) = (f64::from(tree.size().width() * cv.scale), f64::from(tree.size().height() * cv.scale));

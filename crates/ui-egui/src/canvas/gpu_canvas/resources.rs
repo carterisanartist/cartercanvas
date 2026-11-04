@@ -157,6 +157,17 @@ pub(super) struct DocTextures {
     pub(super) size: [u32; 2],
     pub(super) format: wgpu::TextureFormat,
     pub(super) tiles: Vec<Tile>,
+    /// Set while a reduced composite (a Move drag frame) drew straight into a mip level: the
+    /// levels finer than it are stale inside its rect, so the canvas samples no finer level.
+    pub(super) reduced: Option<Reduced>,
+}
+
+/// What reduced composites left behind: the coarsest level they drew (the canvas never samples
+/// a finer one) and the document rect (x0, y0, x1, y1) whose finer levels are out of date.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Reduced {
+    pub(super) level: u32,
+    pub(super) stale: [u32; 4],
 }
 
 pub(super) struct Tile {

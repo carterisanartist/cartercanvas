@@ -3,7 +3,12 @@ use super::{Arc, DocId, FieldKind, HashMap, LayerId, PixelFormat, Rect, Role, Sa
 /// A finished chunk: straight-alpha RGBA32F pixels of `rect` (document coordinates) at the
 /// texture's origin.
 pub struct ChunkOut<'a> {
+    /// The document pixels this chunk covers.
     pub rect: Rect,
+    /// Document pixels per texel on each axis (1 unless [`crate::Compositor::render_level`]
+    /// reduced the render): the texture holds `rect.width().div_ceil(step)` ×
+    /// `rect.height().div_ceil(step)` texels from its top-left corner.
+    pub step: u32,
     pub texture: &'a wgpu::Texture,
     pub view: &'a wgpu::TextureView,
 }

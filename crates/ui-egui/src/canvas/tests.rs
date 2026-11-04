@@ -1382,6 +1382,36 @@ fn phone_start_screen_fits_and_drops_keyboard_hints() {
     }
 }
 
+/// A tablet's Home screen is the touch one even before a photo library is wired up: no keyboard
+/// shortcuts on its buttons, no window to drop files on, no desktop support button.
+#[test]
+fn tablet_start_screen_is_the_touch_home() {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    app.ui.touch = true;
+    let width = 600.0;
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(width, 900.0)).build_ui_state(
+        |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+            if *ready {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| document_area(app, ui));
+            }
+        },
+        (app, false),
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::Carterware);
+    h.state_mut().1 = true;
+    h.run_steps(4);
+    for node in h.query_all_by_label_contains("New document") {
+        let text = node.accesskit_node().label().unwrap_or_default();
+        assert!(!text.contains('⌘') && !text.contains("Ctrl"), "no shortcut on a tablet: {text}");
+    }
+    let new = h.get_by_label("New document…").rect();
+    assert!(new.height() >= 63.5, "the touch Home's big New button: {new:?}");
+    assert!(h.query_by_label_contains("Open a photo or PSD from Files").is_some());
+    assert!(h.query_by_label_contains("Drop an image").is_none(), "a tablet has no window to drop on");
+    assert!(h.query_by_label_contains("Join us on Discord").is_none(), "no big support button");
+}
+
 /// With a photo library, the phone's Home screen leads with Choose a Photo (which asks the
 /// library, not Files), keeps Files and New Canvas beside it, and lists recent work as
 /// pictures; a tall stack of recents scrolls instead of clipping.

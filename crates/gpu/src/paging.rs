@@ -24,6 +24,34 @@ pub(crate) fn grid_rects(r: Rect, step: u32) -> Vec<Rect> {
     out
 }
 
+/// `r` grown outwards to whole `step` × `step` blocks of the document grid.
+pub(crate) fn align_out(r: Rect, step: u32) -> Rect {
+    let s = step.max(1) as i32;
+    if s == 1 || r.is_empty() {
+        return r;
+    }
+    let up = |v: i32| v.div_euclid(s).saturating_add(i32::from(v.rem_euclid(s) != 0)).saturating_mul(s);
+    Rect::new(r.x0.div_euclid(s).saturating_mul(s), r.y0.div_euclid(s).saturating_mul(s), up(r.x1), up(r.y1))
+}
+
+/// The texels of chunk `c` (rendered one texel per `step` × `step` pixels, see compose.wgsl
+/// `doc_px`) whose sample pixel lies in `r` (inside `c`), chunk-local. With `step` 1 that is
+/// `r` relative to `c`.
+pub(crate) fn reduced_scissor(c: Rect, r: Rect, step: u32) -> Rect {
+    let s = step.max(1) as i32;
+    let h = s / 2;
+    let ceil_div = |n: i32| -((-n).div_euclid(s));
+    let axis = |lo: i32, hi: i32, c0: i32, c1: i32| {
+        let n = ceil_div(c1 - c0);
+        let a = ceil_div(lo - c0 - h).clamp(0, n);
+        let b = if hi >= c1 { n } else { ceil_div(hi - c0 - h).clamp(0, n) };
+        (a, b.max(a))
+    };
+    let (x0, x1) = axis(r.x0, r.x1, c.x0, c.x1);
+    let (y0, y1) = axis(r.y0, r.y1, c.y0, c.y1);
+    Rect::new(x0, y0, x1, y1)
+}
+
 /// Number of rectangles `grid_rects` would produce, without allocating them during preflight.
 pub(crate) fn grid_rect_count(r: Rect, step: u32) -> Result<usize, Unsupported> {
     if r.is_empty() {
@@ -122,5 +150,57 @@ pub(crate) fn scoped_work<T>(device: &wgpu::Device, health: Option<DeviceHealth>
             Err(Unsupported(format!("GPU work failed: {error}")))
         }
         None => result,
+    }
+}
+
+#[cfg(test)]
+mod reduced_tests {
+    use super::{Rect, align_out, reduced_scissor};
+
+    #[test]
+    fn align_out_grows_to_whole_blocks() {
+        assert_eq!(align_out(Rect::new(3, 5, 9, 17), 4), Rect::new(0, 4, 12, 20));
+        assert_eq!(align_out(Rect::new(-3, -5, 8, 8), 4), Rect::new(-4, -8, 8, 8));
+        assert_eq!(align_out(Rect::new(3, 5, 9, 17), 1), Rect::new(3, 5, 9, 17));
+        assert!(align_out(Rect::EMPTY, 8).is_empty());
+    }
+
+    /// Texel `x` of a chunk starting at `c0` and `span` wide samples `c0 + min(x * s + s / 2, span - 1)`.
+    fn sampled(c: Rect, r: Rect, s: u32) -> Vec<(i32, i32)> {
+        let si = s as i32;
+        let n = |len: u32| len.div_ceil(s) as i32;
+        let mut out = Vec::new();
+        for y in 0..n(c.height()) {
+            for x in 0..n(c.width()) {
+                let px = c.x0 + (x * si + si / 2).min(c.width() as i32 - 1);
+                let py = c.y0 + (y * si + si / 2).min(c.height() as i32 - 1);
+                if px >= r.x0 && px < r.x1 && py >= r.y0 && py < r.y1 {
+                    out.push((x, y));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn reduced_scissor_is_exactly_the_texels_sampling_inside() {
+        let c = Rect::new(64, 32, 64 + 37, 32 + 21);
+        for s in [1u32, 2, 4, 8] {
+            for (x0, x1) in [(64, 101), (65, 70), (66, 67), (99, 101), (100, 101), (70, 70)] {
+                for (y0, y1) in [(32, 53), (40, 52), (52, 53), (33, 34)] {
+                    let r = Rect::new(x0, y0, x1, y1);
+                    let sc = reduced_scissor(c, r, s);
+                    let mut got = Vec::new();
+                    for y in sc.y0..sc.y1 {
+                        for x in sc.x0..sc.x1 {
+                            got.push((x, y));
+                        }
+                    }
+                    assert_eq!(got, sampled(c, r, s), "step {s} clip {r:?}");
+                }
+            }
+        }
+        assert_eq!(reduced_scissor(c, c, 1), Rect::new(0, 0, 37, 21));
+        assert_eq!(reduced_scissor(c, c, 4), Rect::new(0, 0, 10, 6));
     }
 }

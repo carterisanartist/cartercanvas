@@ -65,6 +65,17 @@ const FLOAT_SIZE: egui::Vec2 = egui::vec2(300.0, 400.0);
 /// shrinks below its natural width (a narrower name keeps its own).
 const TOUCH_MIN_TAB_WIDTH: f32 = 400.0;
 
+/// The touch layout in a window narrower than this (points) is narrow: an iPad in portrait
+/// (860 points on the largest), but not an 11-inch one in landscape (995).
+const NARROW_TOUCH_WIDTH: f32 = 960.0;
+
+/// The dock column's default width in the narrow touch layout, which leaves the canvas most of
+/// the screen.
+const NARROW_DOCK_WIDTH: f32 = 260.0;
+
+/// The groups the narrow touch layout keeps open: the ones every edit needs.
+const NARROW_OPEN: [Group; 2] = [Group::Layers, Group::Properties];
+
 fn area_id() -> egui::Id {
     egui::Id::unique("photocraft-panel-docking")
 }
@@ -567,12 +578,16 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     if app.ui.compact {
         fit_sheet(app, ui.max_rect());
     }
+    fit_narrow(app, ui.ctx().content_rect().width());
     let layout = shown_layout(app);
     let collapsed = collapsed_members(app, &layout);
     let layout = presented(layout, &collapsed);
     let fillers = fillers(&layout);
     let reveal = app.ui.docking_reveal.take();
     let t = crate::theme::Tokens::get(ui.ctx());
+    // The gaps between the canvas and the dock's groups show the dock, not the window's clear
+    // colour (a black seam on iOS, transparency in captures).
+    ui.painter().rect_filled(ui.max_rect(), 0.0, t.dock);
     let locked = app.session.prefs().workspace_locked;
     let mut style = craft_ui::docking::DockStyle::from_ui(ui);
     style.tab_height = if t.pro { 28.0 } else { 40.0 };
@@ -850,8 +865,51 @@ fn shown_layout(app: &PhotocraftApp) -> Layout<String> {
         Some(workspace) => workspace.layout.clone(),
         None => legacy(app),
     };
-    let layout = if app.ui.compact { compact_presented(layout) } else { layout };
+    let layout = if app.ui.compact {
+        compact_presented(layout)
+    } else if app.ui.narrow {
+        narrow_presented(layout, default_width(app.ui.theme.is_pro()))
+    } else {
+        layout
+    };
     if app.session.documents().is_empty() { without_properties_card(layout) } else { layout }
+}
+
+/// `layout` as the narrow touch layout draws it: dock columns still at the default width
+/// (`default`) narrow to [`NARROW_DOCK_WIDTH`]. A width the user dragged to is kept, and the
+/// workspace keeps the default for when the window is wide again.
+fn narrow_presented(mut layout: Layout<String>, default: f32) -> Layout<String> {
+    let mut pending: Vec<&mut Node<String>> = layout.root.iter_mut().collect();
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Split { first, second, size, .. } => {
+                if let SplitSize::FixedSecond(width) = size
+                    && matches!(second.as_ref(), Node::Dock { .. })
+                    && (*width - default).abs() < 0.5
+                {
+                    *width = NARROW_DOCK_WIDTH;
+                }
+                pending.extend([first.as_mut(), second.as_mut()]);
+            }
+            Node::Dock { columns, .. } => {
+                for column in columns.iter_mut().filter(|column| (column.width - default).abs() < 0.5) {
+                    column.width = NARROW_DOCK_WIDTH;
+                }
+            }
+            _ => {}
+        }
+    }
+    layout
+}
+
+/// Turns the narrow touch layout on or off for a window `window_width` points wide.
+fn fit_narrow(app: &mut PhotocraftApp, window_width: f32) {
+    app.set_narrow(app.ui.touch && !app.ui.compact && window_width.is_finite() && window_width < NARROW_TOUCH_WIDTH);
+}
+
+/// The panels of the groups the narrow touch layout shows collapsed.
+fn narrowed_panel(app: &PhotocraftApp, panel: &str) -> bool {
+    PANELS.iter().any(|(id, _, group)| *id == panel && app.ui.dock.narrowed.contains(group))
 }
 
 /// `layout` without the floating Properties card. With no document open it has no properties to
@@ -1014,6 +1072,26 @@ impl PhotocraftApp {
             self.ui.docking_generation = self.ui.docking_generation.wrapping_add(1);
         }
     }
+
+    /// Switches the narrow touch layout ([`crate::state::UiState::narrow`]) on or off. On, the
+    /// shown groups other than Layers and Properties show collapsed to their tab strips (a tap
+    /// opens one); off, the ones still collapsed that way open again.
+    pub(crate) fn set_narrow(&mut self, on: bool) {
+        if self.ui.narrow == on {
+            return;
+        }
+        self.ui.narrow = on;
+        let groups = if on {
+            // A group the user collapsed in a customized workspace is collapsed already.
+            let custom: Vec<Group> = self.ui.docking_collapsed.iter().filter_map(|id| PANELS.iter().find(|p| p.0 == id.as_str()).map(|p| p.2)).collect();
+            let panels = &self.ui.panels;
+            self.ui.dock.order().into_iter().filter(|g| !NARROW_OPEN.contains(g) && g.shown(panels) && !custom.contains(g)).collect()
+        } else {
+            Vec::new()
+        };
+        self.ui.dock.narrow(groups);
+        self.ui.docking_generation = self.ui.docking_generation.wrapping_add(1);
+    }
 }
 
 /// The panels of each dock column's last open group, which fills the column.
@@ -1109,6 +1187,9 @@ mod tests;
 
 #[cfg(test)]
 mod compact_tests;
+
+#[cfg(test)]
+mod narrow_tests;
 
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -1310,6 +1391,12 @@ fn group_command(app: &mut PhotocraftApp, params: &Value) -> Result<Value, Strin
         }
         _ => return Err("operation must be close, collapse, expand, move, up or down".into()),
     }
+    // The narrow touch layout's collapse is a view of the window, not the workspace's; a group
+    // collapsed on purpose stays collapsed in a wide window too.
+    if operation == "collapse" {
+        app.ui.dock.narrowed.retain(|group| !PANELS.iter().any(|(id, _, g)| g == group && members.iter().any(|m| m == id)));
+    }
+    collapsed.retain(|id| !narrowed_panel(app, id));
     let returns = app.ui.docking_returns.clone();
     commit(app, workspace, returns);
     app.ui.docking_collapsed = collapsed.into_iter().collect();

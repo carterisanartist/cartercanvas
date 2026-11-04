@@ -2,7 +2,7 @@ use super::batch::{batch_kernel, batch_op_words, op_words, submit_batch};
 use super::consts::{FLUSH_OPS, MAP32, STRIDE};
 use super::convert::{convert_tile, convert_tiles, keep_overlap, put_tiles, words};
 use super::kit::{Bound, FrameRes, texture_group, uniform_group};
-use super::paging::cell_rect;
+use super::paging::{cell_rect, reduced_scissor};
 use super::textures::{CachedPattern, Cell, ChunkOut, ResKey, Resident, ResidentRef, Stats, Tex, TexKind};
 use super::{Arc, Compositor, DocId, HashMap, I, Kernel, Pattern, Plan, Rect, Role, Surface, TILE_SIZE, TileCoord, plan};
 
@@ -120,8 +120,10 @@ impl Compositor {
         // the length, device capacity and dynamic offsets before any GPU work for this frame.
         let op_base = chunks.len() as u64 * STRIDE;
         let mut data = vec![0u8; (op_base + plan.passes.len() as u64 * STRIDE) as usize];
+        let step = self.step.max(1);
         for (i, c) in chunks.iter().enumerate() {
-            let w = words(&[I(c.x0), I(c.y0), I(c.width() as i32), I(c.height() as i32)]);
+            let out = reduced_scissor(*c, *c, step);
+            let w = words(&[I(c.x0), I(c.y0), I(out.width() as i32), I(out.height() as i32), I(c.width() as i32), I(c.height() as i32), I(step as i32), I(0)]);
             data[i * STRIDE as usize..][..w.len()].copy_from_slice(&w);
         }
         for (i, p) in plan.passes.iter().enumerate() {
@@ -213,13 +215,13 @@ impl Compositor {
                 }
                 let scissor = match p.clip {
                     Some(clip) => {
-                        let r = clip.intersect(c);
+                        let r = reduced_scissor(*c, clip.intersect(c), step);
                         if r.is_empty() {
                             continue;
                         }
-                        Rect::new(r.x0 - c.x0, r.y0 - c.y0, r.x1 - c.x0, r.y1 - c.y0)
+                        r
                     }
-                    None => Rect::new(0, 0, c.width() as i32, c.height() as i32),
+                    None => reduced_scissor(*c, *c, step),
                 };
                 match p.kernel {
                     Kernel::CopyRect | Kernel::CopyFull => {
@@ -296,7 +298,7 @@ impl Compositor {
                 self.prefix.capture(device, encoder, *c, src, cp);
             }
             let (t, v) = &self.pool[plan.root as usize];
-            sink(encoder, ChunkOut { rect: *c, texture: t, view: v });
+            sink(encoder, ChunkOut { rect: *c, step, texture: t, view: v });
         }
     }
 

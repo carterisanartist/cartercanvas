@@ -374,18 +374,31 @@ fn an_embedded_svg_gets_only_the_nesting_depth_the_drawing_left() {
         let url = base64_data_url("image/svg+xml", nested(inner).as_bytes());
         format!("<svg {NS} width=\"8\" height=\"8\">{}<image width=\"8\" height=\"8\" href=\"{url}\"/>{}</svg>", "<g>".repeat(outer), "</g>".repeat(outer))
     };
+    // A caller's small stack (an iOS thread has 512 KB) must not matter: the drawing is read on
+    // a stack of its own, so a release build doesn't abort at the shared budget's edge.
     std::thread::Builder::new()
-        .stack_size(1 << 20)
+        .stack_size(128 * 1024)
         .spawn(move || {
             let r = open(&embed(svg::MAX_XML_DEPTH - 1, svg::MAX_XML_DEPTH - 1));
             assert!(px(&r.document, 4, 4)[3] < 0.01, "{:?}", px(&r.document, 4, 4));
             // Within the shared budget the embedded drawing renders (its rect is black).
             let r = open(&embed(250, 250));
             assert!(close(px(&r.document, 4, 4), [0.0, 0.0, 0.0, 1.0]), "{:?}", px(&r.document, 4, 4));
+            let b = svg::rasterize(embed(250, 250).as_bytes(), 1.0).unwrap();
+            assert!(b.px.iter().any(|p| p[3] > 0.99), "a smart object's render reads the same depth");
+            let (_, _, rgba) = svg::rasterize_rgba8(embed(250, 250).as_bytes()).unwrap();
+            assert!(rgba.chunks(4).any(|p| p[3] == 255), "and so does a paste");
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// A single drawing nested just inside [`svg::MAX_XML_DEPTH`] opens from a small stack too.
+#[test]
+fn a_drawing_at_the_depth_limit_opens_from_a_small_stack() {
+    let deep = nested(svg::MAX_XML_DEPTH - 1);
+    std::thread::Builder::new().stack_size(128 * 1024).spawn(move || assert_eq!(open(&deep).document.layers.len(), 1)).unwrap().join().unwrap();
 }
 
 /// 8 000 nested groups (70 KB) overflowed the XML parser's recursion on a 2 MB thread stack, an

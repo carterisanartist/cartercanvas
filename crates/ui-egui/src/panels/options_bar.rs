@@ -142,8 +142,9 @@ pub fn options_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     reveal_focused_control(ui);
                 });
             });
-            // A phone shows a few options at a time: fades mark the ends with more to scroll to.
-            if super::phone(app) {
+            // A phone shows a few options at a time, and a tablet in portrait cuts the last
+            // ones off: fades mark the ends with more to swipe to.
+            if app.ui.touch {
                 super::phone_bars::edge_fades(
                     ui,
                     &t,

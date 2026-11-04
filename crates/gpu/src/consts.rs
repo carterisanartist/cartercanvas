@@ -10,12 +10,16 @@ pub(crate) const MAP32: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// Final effect coverage maps (0..1; half precision is ~1/4000).
 pub(crate) const MAP16: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 
+/// Coarsest mip level [`crate::Compositor::render_level`] renders (1/8 of the size on each axis).
+pub const MAX_LEVEL: u32 = 3;
+
 /// Side of the square chunks the canvas is processed in.
 pub const CHUNK: u32 = 1024;
 
 pub(crate) const STRIDE: u64 = 256;
 
-pub(crate) const CHUNK_UNIFORM: u64 = 16;
+/// Chunk record: origin, size, the document span it covers and the output step (compose.wgsl `Chunk`).
+pub(crate) const CHUNK_UNIFORM: u64 = 32;
 
 pub(crate) const OP_UNIFORM: u64 = 256;
 
