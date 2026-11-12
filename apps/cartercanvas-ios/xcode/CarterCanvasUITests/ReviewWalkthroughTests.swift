@@ -96,11 +96,12 @@ final class ReviewWalkthroughTests: XCTestCase {
         XCTFail("timed out waiting for \(what)")
     }
 
-    // The panel tabs along the bottom, six across, in the row above the home indicator.
+    // The panel tabs along the bottom, six across (Layers, Adjust, Properties, Color, Brushes,
+    // History), in the row above the home indicator.
     private let tabY: CGFloat = 897
     private let layersX: CGFloat = 37
-    private let propertiesX: CGFloat = 110
-    private let historyX: CGFloat = 329
+    private let propertiesX: CGFloat = 183
+    private let historyX: CGFloat = 403
 
     /// Opens a panel from its tab (unless the app already opened it, as a new adjustment layer opens
     /// Properties), lets it be seen, and closes it with the same tab.
