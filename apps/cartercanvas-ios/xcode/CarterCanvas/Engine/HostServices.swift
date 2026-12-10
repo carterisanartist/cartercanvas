@@ -69,6 +69,10 @@ final class HostServices: NSObject {
                 cc_paste(engine, text)
             }
         }
+        // Same pattern as CarterCut: Rust paywall → StoreKit via UnlockStore.perform.
+        c.store = { _, action in
+            Task { @MainActor in UnlockStore.shared.perform(action) }
+        }
         return c
     }
 
@@ -173,18 +177,50 @@ final class HostServices: NSObject {
         }
     }
 
-    /// Save: a name, then the app's folder (shown in Files), the document's own folder, or any
-    /// folder the user picks.
+    /// Device name in "Save On My … › CarterCanvas". Mac Designed-for-iPad reports `.pad`, so
+    /// `isiOSAppOnMac` must win or the sheet says iPad on a Mac.
+    static func saveStorageDevice(
+        isiOSAppOnMac: Bool = ProcessInfo.processInfo.isiOSAppOnMac,
+        idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom
+    ) -> String {
+        if isiOSAppOnMac { return "Mac" }
+        switch idiom {
+        case .pad: return "iPad"
+        default: return "iPhone"
+        }
+    }
+
+    /// UI tests: present the Save As sheet with a fixed suggested name (control channel can't).
+    func presentSaveSheetForUITest() {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        saveSheet(id: 0, request: [
+            "suggested": "UITest.pcraft",
+            "documents": documents.path,
+            "folder": documents.path,
+        ])
+    }
+
+    /// Save: on Mac, a real export/save panel; on iPhone/iPad, a name then the app folder,
+    /// next to the original, or any folder the user picks.
     private func saveSheet(id: UInt64, request: [String: Any]) {
+        let suggested = request["suggested"] as? String ?? "Untitled.pcraft"
+        let documents = URL(fileURLWithPath: request["documents"] as? String ?? NSTemporaryDirectory(), isDirectory: true)
+        let folder = URL(fileURLWithPath: request["folder"] as? String ?? documents.path, isDirectory: true)
+        if ProcessInfo.processInfo.isiOSAppOnMac {
+            saveViaExportPanel(id: id, suggested: suggested)
+            return
+        }
         guard let presenter = topController() else {
             failDialog(id: id, message: "There's no window to show the save sheet in.")
             return
         }
-        let suggested = request["suggested"] as? String ?? "Untitled.pcraft"
-        let documents = URL(fileURLWithPath: request["documents"] as? String ?? NSTemporaryDirectory(), isDirectory: true)
-        let folder = URL(fileURLWithPath: request["folder"] as? String ?? documents.path, isDirectory: true)
-        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-        let alert = UIAlertController(title: "Save As", message: nil, preferredStyle: .alert)
+        let device = Self.saveStorageDevice()
+        let alert = UIAlertController(
+            title: "Save As",
+            message: "Name the file, then choose On My \(device), next to the original, or another folder.",
+            preferredStyle: .alert
+        )
         alert.addTextField { field in
             field.text = suggested
             field.clearButtonMode = .whileEditing
@@ -227,6 +263,39 @@ final class HostServices: NSObject {
     }
 
     private var saveFolderFile: [ObjectIdentifier: String] = [:]
+    /// Export-panel saves: the placeholder file the picker moves; answer with the picked URL.
+    private var saveExportTemps: [ObjectIdentifier: URL] = [:]
+
+    /// Designed-for-iPad on Mac: `forExporting` becomes a native Save panel (WWDC19).
+    private func saveViaExportPanel(id: UInt64, suggested: String) {
+        guard let presenter = topController() else {
+            failDialog(id: id, message: "There's no window to show the save panel in.")
+            return
+        }
+        let safe = suggested
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        let name = safe.isEmpty || safe == "." || safe == ".." ? "Untitled.pcraft" : safe
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CarterCanvas-save-\(id)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        } catch {
+            failDialog(id: id, message: "CarterCanvas couldn't prepare the save panel: \(error.localizedDescription)")
+            return
+        }
+        let temp = tempDir.appendingPathComponent(name)
+        if !FileManager.default.createFile(atPath: temp.path, contents: Data(), attributes: nil) {
+            failDialog(id: id, message: "CarterCanvas couldn't prepare the save panel.")
+            return
+        }
+        let picker = UIDocumentPickerViewController(forExporting: [temp], asCopy: true)
+        picker.shouldShowFileExtensions = true
+        picker.delegate = self
+        let key = ObjectIdentifier(picker)
+        pendingPickers[key] = (id, UInt32(CC_DIALOG_SAVE))
+        saveExportTemps[key] = temp
+        presenter.present(picker, animated: true)
+    }
 
     private func pickSaveFolder(id: UInt64, file: String) {
         guard let presenter = topController() else {
@@ -349,6 +418,20 @@ extension HostServices: UIDocumentPickerDelegate {
         let key = ObjectIdentifier(controller)
         guard let (id, kind) = pendingPickers.removeValue(forKey: key) else { return }
         if Int(kind) == Int(CC_DIALOG_SAVE) {
+            if saveExportTemps.removeValue(forKey: key) != nil {
+                // forExporting: the picked URL is the saved file location the engine should write.
+                guard let dest = urls.first, access(dest) != nil || access(dest.deletingLastPathComponent()) != nil else {
+                    failDialog(id: id, message: "CarterCanvas can't write to that location.")
+                    return
+                }
+                if dest.hasDirectoryPath {
+                    rememberFolder(dest)
+                } else {
+                    rememberFolder(dest.deletingLastPathComponent())
+                }
+                answer(id: id, kind: kind, paths: [dest.path])
+                return
+            }
             let file = saveFolderFile.removeValue(forKey: key) ?? "Untitled.pcraft"
             guard let folder = urls.first, access(folder) != nil else {
                 failDialog(id: id, message: "CarterCanvas can't write to that folder.")
@@ -366,6 +449,9 @@ extension HostServices: UIDocumentPickerDelegate {
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         let key = ObjectIdentifier(controller)
         saveFolderFile.removeValue(forKey: key)
+        if let temp = saveExportTemps.removeValue(forKey: key) {
+            try? FileManager.default.removeItem(at: temp.deletingLastPathComponent())
+        }
         guard let (id, kind) = pendingPickers.removeValue(forKey: key) else { return }
         answer(id: id, kind: kind, paths: nil)
     }

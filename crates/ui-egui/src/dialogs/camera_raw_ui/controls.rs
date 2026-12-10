@@ -1,5 +1,5 @@
 use super::open::{Target, cancel, commit_open_raw, open_raw, raw_stage};
-use super::sidecar::{load_settings, report_file_error, save_settings};
+use super::sidecar::{load_settings, report_file_error, save_settings, write_sidecar};
 use super::{
     Align2, BANDS, CameraRaw, CameraRawDialog, Color32, ERect, FontId, PANEL_W, PhotocraftApp, Pos2, Sense, Stroke, Tokens, ToneZone, Value, Wheel, curve_lut,
     json, pos2, vec2, widgets,
@@ -493,6 +493,11 @@ fn draw(app: &mut PhotocraftApp, ctx: &egui::Context, own_window: bool) {
             let edited = std::mem::replace(&mut d.params, origin);
             remember_edit(d);
             d.params = edited;
+            // Crash-safety: persist develop settings on every committed slider change, not only Open.
+            if let Some(raw) = d.raw_open.clone() {
+                let params = d.params.clone();
+                write_sidecar(app, &raw, &params, None);
+            }
         }
     });
     crate::camera_raw_scope_ui::persist(app, ctx);

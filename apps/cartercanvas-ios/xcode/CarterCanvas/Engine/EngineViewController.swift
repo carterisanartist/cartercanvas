@@ -101,6 +101,9 @@ final class EngineViewController: UIViewController {
         if ProcessInfo.processInfo.isiOSAppOnMac {
             cc_set_desktop(engine, true)
         }
+        UnlockStore.shared.engine = { [weak self] in self?.engine }
+        UnlockStore.shared.start()
+        UnlockStore.shared.engineStarted()
         resize(force: true)
         let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
@@ -111,6 +114,60 @@ final class EngineViewController: UIViewController {
             pendingOpen.removeAll()
         }
         cc_set_focused(engine, UIApplication.shared.applicationState == .active)
+        if ProcessInfo.processInfo.environment["CARTERCANVAS_TEST_SAVE_SHEET"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.services.presentSaveSheetForUITest()
+            }
+        }
+        if ProcessInfo.processInfo.environment["CARTERCANVAS_TEST_UNLOCK_HUD"] == "1" {
+            installUnlockHud()
+        }
+        if ProcessInfo.processInfo.environment["CARTERCANVAS_TEST_RESTORE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                UnlockStore.shared.restore()
+            }
+        }
+        if let openPath = ProcessInfo.processInfo.environment["CARTERCANVAS_TEST_OPEN"], !openPath.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.open(urls: [URL(fileURLWithPath: openPath)])
+            }
+        }
+    }
+
+    /// UI-test only: shows which unlocks are owned so StoreKit flows can assert without a paywall UI.
+    private var unlockHud: UILabel?
+
+    private func installUnlockHud() {
+        let label = UILabel()
+        label.accessibilityIdentifier = "unlock.status"
+        label.isAccessibilityElement = true
+        label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        label.textColor = .white
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        label.numberOfLines = 2
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            label.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            label.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.9),
+        ])
+        unlockHud = label
+        refreshUnlockHud()
+        Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] t in
+            guard let self, self.unlockHud != nil else {
+                t.invalidate()
+                return
+            }
+            self.refreshUnlockHud()
+        }
+    }
+
+    private func refreshUnlockHud() {
+        let owned = CanvasUnlock.allCases.filter { UnlockStore.shared.owned.contains($0) }.map(\.productID).sorted().joined(separator: ",")
+        let credits = UnlockStore.shared.galleryCredits
+        unlockHud?.text = "unlocks:\(owned);credits:\(credits)"
+        unlockHud?.accessibilityValue = unlockHud?.text
     }
 
     private static func directory(_ kind: FileManager.SearchPathDirectory) -> URL {
@@ -164,7 +221,35 @@ final class EngineViewController: UIViewController {
             pendingOpen.append(contentsOf: urls)
             return
         }
-        let paths = urls.compactMap { services.access($0)?.path }
+        // Unsupported camera RAW (e.g. CR3): Apple CIRAWFilter → TIFF, gated by the CR3 unlock.
+        let folder = Self.directory(.documentDirectory).appendingPathComponent("AppleRAW", isDirectory: true)
+        var paths: [String] = []
+        for url in urls {
+            guard let accessible = services.access(url) else { continue }
+            if CIRAWDecoder.isLikelyUnsupportedRaw(accessible) {
+                guard UnlockStore.shared.owned.contains(.cr3) || ProcessInfo.processInfo.environment["CARTERCANVAS_UNLOCK_CR3"] != nil else {
+                    cc_notice(
+                        engine,
+                        false,
+                        "“\(accessible.lastPathComponent)” needs Canon CR3 & Apple RAW ($1.99, one-time). Restore Purchases if you already bought it."
+                    )
+                    continue
+                }
+                do {
+                    let developed = try CIRAWDecoder.develop(url: accessible, into: folder)
+                    paths.append(developed.path)
+                    cc_notice(engine, true, "Developed \(accessible.lastPathComponent) with Apple RAW.")
+                } catch {
+                    cc_notice(
+                        engine,
+                        false,
+                        "Couldn't develop \(accessible.lastPathComponent). \(error.localizedDescription) Try a DNG or JPEG from the card if you need it right now."
+                    )
+                }
+            } else {
+                paths.append(accessible.path)
+            }
+        }
         guard !paths.isEmpty, let json = try? JSONSerialization.data(withJSONObject: paths), let text = String(data: json, encoding: .utf8) else { return }
         cc_open_paths(engine, text)
     }

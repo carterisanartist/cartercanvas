@@ -13,7 +13,7 @@ Macs as "Designed for iPad"). Length limits are App Store Connect's.
 | Bundle ID | `com.carterware.cartercanvas` |
 | SKU | `cartercanvas-ios` |
 | User access | Full access |
-| Price | Free (no in-app purchases) |
+| Price | Free (optional $0.99–$1.99 unlocks: CR3/Apple RAW, watermark pack, LUT pack, batch rename; gallery credits consumable) |
 | Availability | All countries and regions |
 | Mac (Designed for iPad) | Available on Apple silicon Macs: yes |
 

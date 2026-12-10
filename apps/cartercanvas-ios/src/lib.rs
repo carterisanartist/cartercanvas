@@ -12,6 +12,7 @@
 
 pub mod brand;
 pub mod callbacks;
+pub mod cull;
 #[path = "../../photocraft/src/control_server.rs"]
 mod control_server;
 mod defaults;
@@ -21,3 +22,6 @@ pub mod input;
 pub mod keys;
 pub mod logging;
 pub mod services;
+pub mod lutpack;
+pub mod unlocks;
+pub mod watermark;

@@ -1,0 +1,104 @@
+{
+  "identifier" : "CarterCanvas",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "1.99",
+      "familyShareable" : false,
+      "internalID" : "1001",
+      "localizations" : [
+        {
+          "description" : "Develop Canon CR3 and other Apple-supported RAW formats with CIRAWFilter.",
+          "displayName" : "Canon CR3 & Apple RAW",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.carterware.cartercanvas.cr3",
+      "referenceName" : "CR3 Apple RAW",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "0.99",
+      "familyShareable" : false,
+      "internalID" : "1002",
+      "localizations" : [
+        {
+          "description" : "Proof watermarks for client previews.",
+          "displayName" : "Proof watermark pack",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.carterware.cartercanvas.watermark",
+      "referenceName" : "Watermark Pack",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "1.99",
+      "familyShareable" : false,
+      "internalID" : "1003",
+      "localizations" : [
+        {
+          "description" : "Broadcast and sideline export look presets.",
+          "displayName" : "Broadcast look pack",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.carterware.cartercanvas.lutpack",
+      "referenceName" : "LUT Pack",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "0.99",
+      "familyShareable" : false,
+      "internalID" : "1004",
+      "localizations" : [
+        {
+          "description" : "Batch rename and sequence cull picks.",
+          "displayName" : "Batch rename & sequence",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.carterware.cartercanvas.rename",
+      "referenceName" : "Batch Rename",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "0.99",
+      "familyShareable" : false,
+      "internalID" : "1005",
+      "localizations" : [
+        {
+          "description" : "One client gallery share-link credit for sending selects.",
+          "displayName" : "Client gallery credit",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.carterware.cartercanvas.gallerycredit",
+      "referenceName" : "Client Gallery Credit",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6829065396",
+    "_developerTeamID" : "78VX78MYDM",
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

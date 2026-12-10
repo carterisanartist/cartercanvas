@@ -390,6 +390,7 @@ mod tests {
             share_file: None,
             request_paste: None,
             save_to_photos: None,
+            store: None,
         });
         let services = ios(&callbacks, &dirs, &PendingDialogs::default(), &OsInbox::default());
         assert!(services.check_updates.is_none());

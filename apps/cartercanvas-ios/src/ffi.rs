@@ -343,3 +343,65 @@ pub extern "C" fn cc_memory_warning(app: *mut CcApp) {
 pub extern "C" fn cc_has_unsaved(app: *mut CcApp) -> bool {
     with_app(app, "cc_has_unsaved", false, |h| h.has_unsaved_work())
 }
+
+fn c_str<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: host passes NUL-terminated UTF-8 for the call.
+    unsafe { std::ffi::CStr::from_ptr(p) }.to_str().ok()
+}
+
+/// StoreKit told us an unlock's entitlement changed.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_set_unlock(_app: *mut CcApp, product_id: *const c_char, unlocked: bool) {
+    let Some(id) = c_str(product_id) else { return };
+    if let Some(u) = crate::unlocks::Unlock::from_product_id(id) {
+        crate::unlocks::set_unlocked(u, unlocked);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_set_unlock_price(_app: *mut CcApp, product_id: *const c_char, price: *const c_char) {
+    let Some(id) = c_str(product_id) else { return };
+    let Some(price) = c_str(price) else { return };
+    crate::unlocks::update_store(|s| {
+        if let Some(u) = crate::unlocks::Unlock::from_product_id(id) {
+            let i = crate::unlocks::Unlock::ALL.iter().position(|x| *x == u);
+            if let Some(i) = i {
+                s.prices[i] = Some(price.to_string());
+            }
+        } else if id == crate::unlocks::product::GALLERY_CREDIT {
+            s.gallery_price = Some(price.to_string());
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_set_gallery_credits(_app: *mut CcApp, credits: i32) {
+    crate::unlocks::set_gallery_credits(credits.max(0) as u32);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_store_busy(_app: *mut CcApp, busy: bool) {
+    crate::unlocks::update_store(|s| {
+        s.busy = busy;
+        if busy {
+            s.message = None;
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_store_message(_app: *mut CcApp, message: *const c_char) {
+    let text = c_str(message).map(str::to_string);
+    crate::unlocks::update_store(|s| {
+        s.busy = false;
+        s.message = text;
+    });
+}
+
+/// Unused: paywall asks StoreKit through `CcHostCallbacks.store` (see CarterCut). Kept so the
+/// header symbol resolves if an older host links it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_store_action(_app: *mut CcApp, _action: u32) {}

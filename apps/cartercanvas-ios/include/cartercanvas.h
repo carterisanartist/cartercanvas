@@ -96,7 +96,19 @@ typedef struct CCHostCallbacks {
     void (*request_paste)(void *user_data);
     /// Add a picture file to the photo library; report the outcome with `cc_notice`.
     void (*save_to_photos)(void *user_data, const char *path);
+    /// Ask the App Store (CC_STORE_*); report back with `cc_set_unlock`, `cc_store_busy`, `cc_store_message`.
+    void (*store)(void *user_data, uint32_t action);
 } CCHostCallbacks;
+
+/// `store` action codes (Rust paywall → Swift UnlockStore).
+enum {
+    CC_STORE_RESTORE = 0,
+    CC_STORE_BUY_CR3 = 1,
+    CC_STORE_BUY_WATERMARK = 2,
+    CC_STORE_BUY_LUT = 3,
+    CC_STORE_BUY_RENAME = 4,
+    CC_STORE_BUY_GALLERY = 5,
+};
 
 /// Start the engine on `metal_layer` (a CAMetalLayer, unretained; it must outlive the app).
 /// Returns NULL on failure; the reason is in <config_dir>/Logs/cartercanvas.log.
@@ -140,6 +152,15 @@ void cc_set_desktop(CCApp *app, bool desktop);
 void cc_background(CCApp *app);
 void cc_memory_warning(CCApp *app);
 bool cc_has_unsaved(CCApp *app);
+
+/// StoreKit unlocks (product id = ASC / CarterCanvas.storekit id).
+void cc_set_unlock(CCApp *app, const char *product_id, bool unlocked);
+void cc_set_unlock_price(CCApp *app, const char *product_id, const char *price);
+void cc_set_gallery_credits(CCApp *app, int32_t credits);
+void cc_store_busy(CCApp *app, bool busy);
+void cc_store_message(CCApp *app, const char *message_or_null);
+/// Host action from the paywall: 0 = restore, 1 = buy CR3, 2 = watermark, 3 = LUT, 4 = rename, 5 = gallery credit.
+void cc_store_action(CCApp *app, uint32_t action);
 
 #ifdef __cplusplus
 }

@@ -69,6 +69,20 @@ pub struct CcHostCallbacks {
     /// Add a picture file to the photo library (File › Save to Photos). The host reports the
     /// outcome with `cc_notice` once the library has it, or why it couldn't.
     pub save_to_photos: Option<extern "C" fn(*mut c_void, *const c_char)>,
+    /// Ask the App Store: a [`StoreAction`] as `u32`.
+    pub store: Option<extern "C" fn(*mut c_void, u32)>,
+}
+
+/// What the paywall asks the host's StoreKit code to do ([`CcHostCallbacks::store`]).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreAction {
+    Restore = 0,
+    BuyCr3 = 1,
+    BuyWatermark = 2,
+    BuyLut = 3,
+    BuyRename = 4,
+    BuyGalleryCredit = 5,
 }
 
 /// The host's callbacks, shared by the services that use them.
@@ -156,6 +170,17 @@ impl Callbacks {
     /// Whether the host can add pictures to the photo library.
     pub fn has_save_to_photos(&self) -> bool {
         self.0.save_to_photos.is_some()
+    }
+
+    /// Ask StoreKit to buy or restore ([`StoreAction`]).
+    pub fn store(&self, action: StoreAction) -> bool {
+        let Some(f) = self.0.store else { return false };
+        f(self.0.user_data, action as u32);
+        true
+    }
+
+    pub fn has_store(&self) -> bool {
+        self.0.store.is_some()
     }
 
     pub fn save_to_photos(&self, path: &str) -> bool {
