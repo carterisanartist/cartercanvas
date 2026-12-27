@@ -580,6 +580,8 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
     fit_narrow(app, ui.ctx().content_rect().width());
     let layout = shown_layout(app);
+    let folded = !app.ui.compact && app.ui.fold.is_some();
+    let layout = if folded { fold_presented(layout, ui.max_rect(), app.ui.fold, crate::direction::is_rtl()) } else { layout };
     let collapsed = collapsed_members(app, &layout);
     let layout = presented(layout, &collapsed);
     let fillers = fillers(&layout);
@@ -661,6 +663,9 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             Action::SetMinimized { panel, minimized } if in_dock_column(&layout, &panel) => {
                 group_command(app, &json!({"panel": panel, "operation": if minimized {"collapse"} else {"expand"}}))
             }
+            // The fold split is a presentation. A drag of that divider must not rewrite the
+            // saved workspace, or unfolding would keep the pose layout.
+            Action::ResizeSplit { .. } | Action::ResizeColumn { .. } if folded => Ok(Value::Null),
             action => app.run("window.panel.layout", json!({"action": action})),
         };
         if let Err(error) = result {
@@ -849,6 +854,117 @@ fn presented(mut layout: Layout<String>, collapsed: &std::collections::HashSet<S
     layout
 }
 
+/// While the fold is active, the canvas stays on one side of the crease and the dock on the
+/// other. A vertical fold puts the canvas on the leading side. A horizontal fold puts the
+/// canvas above the crease and the dock below, where the controls are easier to reach.
+fn fold_presented(layout: Layout<String>, area: egui::Rect, fold: Option<[f32; 4]>, rtl: bool) -> Layout<String> {
+    let Some(sides) = crate::fold_layout::sides(area, fold) else { return layout };
+    let Some(root) = layout.root.clone() else { return layout };
+    let Some(dock) = without_canvas(root) else { return layout };
+    let canvas = Node::Tabs { panels: vec![CANVAS.to_owned()], active: 0 };
+    let root = if sides.vertical {
+        let dock_span = if rtl { sides.fold.left() - area.left() } else { area.right() - sides.fold.right() };
+        let canvas_span = if rtl { area.right() - sides.fold.right() } else { sides.fold.left() - area.left() };
+        if dock_span < 160.0 || canvas_span < 200.0 {
+            return layout;
+        }
+        if rtl {
+            Node::Split { axis: SplitAxis::Horizontal, size: SplitSize::FixedFirst(dock_span), first: Box::new(dock), second: Box::new(canvas) }
+        } else {
+            Node::Split { axis: SplitAxis::Horizontal, size: SplitSize::FixedSecond(dock_span), first: Box::new(canvas), second: Box::new(dock) }
+        }
+    } else {
+        let dock_span = area.bottom() - sides.fold.bottom();
+        let canvas_span = sides.fold.top() - area.top();
+        if dock_span < 120.0 || canvas_span < 120.0 {
+            return layout;
+        }
+        // A dock is only valid on a window edge reached through horizontal splits. Below the
+        // crease it becomes an ordinary stack of the same groups.
+        Node::Split { axis: SplitAxis::Vertical, size: SplitSize::FixedSecond(dock_span), first: Box::new(canvas), second: Box::new(unwrap_docks(dock)) }
+    };
+    Layout { root: Some(root), floating: layout.floating }
+}
+
+/// Replaces dock columns with splits and tab groups, so the panels can sit away from a window edge.
+fn unwrap_docks(node: Node<String>) -> Node<String> {
+    match node {
+        Node::Split { axis, size, first, second } => Node::Split {
+            axis,
+            size,
+            first: Box::new(unwrap_docks(*first)),
+            second: Box::new(unwrap_docks(*second)),
+        },
+        Node::Dock { columns, .. } => columns_node(columns).unwrap_or(Node::Tabs { panels: Vec::new(), active: 0 }),
+        other => other,
+    }
+}
+
+fn columns_node(columns: Vec<craft_ui::docking::Column<String>>) -> Option<Node<String>> {
+    let mut nodes = columns.into_iter().filter_map(column_node);
+    let mut node = nodes.next()?;
+    for next in nodes {
+        node = Node::Split {
+            axis: SplitAxis::Horizontal,
+            size: SplitSize::Ratio(0.5),
+            first: Box::new(node),
+            second: Box::new(next),
+        };
+    }
+    Some(node)
+}
+
+fn column_node(column: craft_ui::docking::Column<String>) -> Option<Node<String>> {
+    let mut groups = column.groups.into_iter().filter(|group| !group.panels.is_empty()).map(|group| Node::Tabs {
+        active: group.active.min(group.panels.len().saturating_sub(1)),
+        panels: group.panels,
+    });
+    let mut node = groups.next()?;
+    for next in groups {
+        node = Node::Split {
+            axis: SplitAxis::Vertical,
+            size: SplitSize::Ratio(0.5),
+            first: Box::new(node),
+            second: Box::new(next),
+        };
+    }
+    Some(node)
+}
+
+/// `node` with the canvas removed. `None` when the canvas was the only panel.
+fn without_canvas(node: Node<String>) -> Option<Node<String>> {
+    match node {
+        Node::Tabs { mut panels, active } => {
+            panels.retain(|panel| panel != CANVAS);
+            if panels.is_empty() {
+                None
+            } else {
+                Some(Node::Tabs { active: active.min(panels.len() - 1), panels })
+            }
+        }
+        Node::Stack { entries } => {
+            let entries: Vec<_> = entries.into_iter().filter(|entry| entry.panel != CANVAS).collect();
+            if entries.is_empty() { None } else { Some(Node::Stack { entries }) }
+        }
+        Node::Split { axis, size, first, second } => match (without_canvas(*first), without_canvas(*second)) {
+            (Some(first), Some(second)) => Some(Node::Split { axis, size, first: Box::new(first), second: Box::new(second) }),
+            (Some(node), None) | (None, Some(node)) => Some(node),
+            (None, None) => None,
+        },
+        Node::Dock { side, mut columns } => {
+            for column in &mut columns {
+                for group in &mut column.groups {
+                    group.panels.retain(|panel| panel != CANVAS);
+                }
+                column.groups.retain(|group| !group.panels.is_empty());
+            }
+            columns.retain(|column| !column.groups.is_empty());
+            if columns.is_empty() { None } else { Some(Node::Dock { side, columns }) }
+        }
+        other => Some(other),
+    }
+}
+
 /// `layout` as the compact layout draws it: the canvas alone, under the floating sheet. The
 /// docked panels, and the Studio themes' Properties card (which would cover a phone's canvas;
 /// the rail opens Properties in the sheet instead), keep their places for when the window is
@@ -921,15 +1037,17 @@ fn without_properties_card(mut layout: Layout<String>) -> Layout<String> {
 
 /// The compact layout's sheet in the dock area `area`: its full width, over a little more than
 /// the bottom half, room for an adjustment's Properties (at least 200 points tall, at most 520).
-fn sheet_rect(area: egui::Rect) -> [f32; 4] {
+/// An active fold keeps the sheet on the larger side of the crease.
+fn sheet_rect_clear(area: egui::Rect, fold: Option<[f32; 4]>) -> [f32; 4] {
     const MARGIN: f32 = 6.0;
+    let area = crate::fold_layout::clear_of_fold(area, fold);
     let height = (area.height() * 0.55).clamp(200.0_f32.min(area.height() - 2.0 * MARGIN), 520.0).max(0.0);
     [area.left() + MARGIN, area.bottom() - MARGIN - height, (area.width() - 2.0 * MARGIN).max(0.0), height]
 }
 
 /// Keeps the sheet on the dock area `area` as it changes (rotation, Split View, the keyboard).
 fn fit_sheet(app: &mut PhotocraftApp, area: egui::Rect) {
-    let sheet = sheet_rect(area);
+    let sheet = sheet_rect_clear(area, app.ui.fold);
     if !sheet.iter().all(|v| v.is_finite()) || app.ui.compact_sheet == Some(sheet) {
         return;
     }
@@ -994,7 +1112,7 @@ fn open_sheet(app: &mut PhotocraftApp, panel: &str) -> Result<Value, String> {
     for other in sheet_panels(app).into_iter().filter(|p| !tabs.contains(&p.as_str())) {
         close_sheet_panel(app, &other)?;
     }
-    let [x, y, width, height] = app.ui.compact_sheet.unwrap_or_else(|| sheet_rect(FLOAT_AREA));
+    let [x, y, width, height] = app.ui.compact_sheet.unwrap_or_else(|| sheet_rect_clear(FLOAT_AREA, app.ui.fold));
     let result = dock_command(app, "window.panel.float", &json!({"panel": panel, "x": x, "y": y, "width": width, "height": height}))?;
     for tab in tabs.iter().filter(|tab| **tab != panel) {
         dock_command(app, "window.panel.move", &json!({"panel": tab, "anchor": panel, "zone": "tab"}))?;
@@ -1061,6 +1179,15 @@ impl PhotocraftApp {
     /// The phone layout is on ([`Self::set_compact`]).
     pub fn compact(&self) -> bool {
         self.ui.compact
+    }
+
+    /// Records the active fold, in the same points as the window. `None` clears it.
+    pub fn set_fold(&mut self, fold: Option<[f32; 4]>) {
+        let fold = fold.filter(|r| r.iter().all(|v| v.is_finite()) && r[2] > 0.0 && r[3] > 0.0);
+        if self.ui.fold != fold {
+            self.ui.fold = fold;
+            self.ui.compact_sheet = None;
+        }
     }
 
     /// Switches the touch layout ([`crate::state::UiState::touch`]) on or off for `ctx`: an

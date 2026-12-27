@@ -130,6 +130,12 @@ pub extern "C" fn cc_resize(app: *mut CcApp, width_px: u32, height_px: u32, scal
     with_app(app, "cc_resize", (), |h| h.resize(Viewport { width_px, height_px, scale, insets: [top, left, bottom, right] }));
 }
 
+/// Active fold in the view's points. A zero width or height clears it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_set_fold(app: *mut CcApp, x: f32, y: f32, width: f32, height: f32) {
+    with_app(app, "cc_set_fold", (), |h| h.set_fold(x, y, width, height));
+}
+
 /// A display-link tick (`CACurrentMediaTime()` seconds). Returns `CC_FRAME_*` bits.
 #[unsafe(no_mangle)]
 pub extern "C" fn cc_frame(app: *mut CcApp, timestamp: f64) -> u32 {

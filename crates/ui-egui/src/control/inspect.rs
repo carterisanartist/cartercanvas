@@ -100,6 +100,7 @@ pub fn inspect(app: &PhotocraftApp, ctx: &egui::Context) -> Value {
     if let Some(o) = out.as_object_mut() {
         o.insert("touch".into(), json!(app.ui.touch));
         o.insert("uiZoom".into(), json!(crate::theme::auto_zoom()));
+        o.insert("fold".into(), json!(app.ui.fold));
     }
     out
 }

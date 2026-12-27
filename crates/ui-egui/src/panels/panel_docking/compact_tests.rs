@@ -149,12 +149,65 @@ fn touch_layout_docks_properties_with_the_other_groups() {
 #[test]
 fn the_sheet_spans_the_dock_area_bottom() {
     let area = egui::Rect::from_min_max(egui::pos2(40.0, 100.0), egui::pos2(400.0, 900.0));
-    let [x, y, width, height] = sheet_rect(area);
+    let [x, y, width, height] = sheet_rect_clear(area, None);
     assert_eq!((x, width), (46.0, 348.0));
     assert_eq!(y + height, 894.0);
     assert_eq!(height, 440.0, "55% of the 800 point area");
     // A short area still fits the sheet inside it.
     let short = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(300.0, 150.0));
-    let [_, y, _, height] = sheet_rect(short);
+    let [_, y, _, height] = sheet_rect_clear(short, None);
     assert!(y >= 0.0 && height <= 138.0, "{y} {height}");
+    // A vertical fold keeps the sheet on the wider side of the crease.
+    let folded = sheet_rect_clear(area, Some([180.0, 100.0, 36.0, 800.0]));
+    assert!(folded[0] >= 216.0, "sheet starts past the fold: {folded:?}");
+}
+
+#[test]
+fn a_vertical_fold_puts_the_dock_past_the_crease() {
+    let area = egui::Rect::from_min_max(egui::pos2(0.0, 80.0), egui::pos2(860.0, 640.0));
+    let layout = Layout { root: Some(with_canvas(Node::Tabs { panels: vec!["layers".into()], active: 0 }, 300.0)), floating: Vec::new() };
+    let folded = fold_presented(layout, area, Some([410.0, 0.0, 36.0, 700.0]), false);
+    let Some(Node::Split { axis, size, first, second }) = folded.root else { panic!("fold split") };
+    assert_eq!(axis, SplitAxis::Horizontal);
+    assert_eq!(size, SplitSize::FixedSecond(860.0 - 446.0));
+    assert!(matches!(first.as_ref(), Node::Tabs { panels, .. } if panels == &["canvas".to_owned()]));
+    assert!(matches!(second.as_ref(), Node::Tabs { panels, .. } if panels == &["layers".to_owned()]));
+}
+
+#[test]
+fn a_landscape_dock_area_splits_at_the_vertical_fold() {
+    let area = egui::Rect::from_min_max(egui::pos2(50.0, 90.0), egui::pos2(820.0, 540.0));
+    let layout = Layout { root: Some(with_canvas(Node::Tabs { panels: vec!["layers".into()], active: 0 }, 300.0)), floating: Vec::new() };
+    let folded = fold_presented(layout.clone(), area, Some([414.0, 0.0, 36.0, 608.0]), false);
+    assert_ne!(folded.root, layout.root, "landscape fold should resplit the dock");
+}
+
+#[test]
+fn a_horizontal_fold_puts_the_dock_below_the_crease() {
+    let area = egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(600.0, 820.0));
+    let layout = Layout { root: Some(with_canvas(Node::Tabs { panels: vec!["layers".into()], active: 0 }, 300.0)), floating: Vec::new() };
+    let folded = fold_presented(layout, area, Some([0.0, 400.0, 600.0, 36.0]), false);
+    let Some(Node::Split { axis, size, first, second }) = folded.root.clone() else { panic!("fold split") };
+    assert_eq!(axis, SplitAxis::Vertical);
+    assert_eq!(size, SplitSize::FixedSecond(820.0 - 436.0));
+    assert!(matches!(first.as_ref(), Node::Tabs { panels, .. } if panels == &["canvas".to_owned()]));
+    assert!(!matches!(second.as_ref(), Node::Dock { .. }));
+    folded.validate().expect("a fold layout stays valid");
+}
+
+#[test]
+fn a_dock_below_a_horizontal_fold_is_unwrapped() {
+    let area = egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(600.0, 820.0));
+    let dock = Node::Dock {
+        side: Side::End,
+        columns: vec![craft_ui::docking::Column::new(
+            vec![craft_ui::docking::Group { panels: vec!["layers".into()], active: 0, minimized: false, height: None }],
+            300.0,
+        )],
+    };
+    let layout = Layout { root: Some(with_canvas(dock, 300.0)), floating: Vec::new() };
+    let folded = fold_presented(layout, area, Some([0.0, 400.0, 600.0, 36.0]), false);
+    folded.validate().expect("unwrapped panels below the crease");
+    let Some(Node::Split { second, .. }) = folded.root else { panic!("fold split") };
+    assert!(matches!(second.as_ref(), Node::Tabs { panels, .. } if panels == &["layers".to_owned()]));
 }

@@ -119,6 +119,10 @@ void cc_destroy(CCApp *app);
 /// Size in pixels, scale, and safe-area insets in points.
 void cc_resize(CCApp *app, uint32_t width_px, uint32_t height_px, float scale,
                float inset_top, float inset_left, float inset_bottom, float inset_right);
+/// Active fold in the Metal view's points. Width or height 0 clears it. On a wide window the
+/// canvas stays on one side of the crease and the dock on the other. On a compact window the
+/// tool strips and the panel sheet move to the side that can hold them.
+void cc_set_fold(CCApp *app, float x, float y, float width, float height);
 /// Call on every display-link tick with CACurrentMediaTime(). Returns CC_FRAME_* bits.
 uint32_t cc_frame(CCApp *app, double timestamp);
 

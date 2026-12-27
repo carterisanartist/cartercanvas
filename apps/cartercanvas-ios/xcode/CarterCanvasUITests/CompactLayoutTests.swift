@@ -28,7 +28,12 @@ final class CompactLayoutTests: XCTestCase {
         app?.terminate()
     }
 
-    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    /// Compact layout follows the window width, not the device idiom. iPhone Duo's inner display
+    /// is a phone that is wide enough for the dock.
+    private var isPhone: Bool {
+        let width = app.windows.firstMatch.frame.width
+        return width > 0 && width < 600
+    }
 
     /// A point in the window, in points from its top left corner.
     private func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
@@ -62,7 +67,7 @@ final class CompactLayoutTests: XCTestCase {
     private let colorX: CGFloat = 257
 
     func testLayoutFollowsTheWidth() throws {
-        XCTAssertEqual(try inspect()["compact"] as? Bool, isPhone, "phones in portrait use the compact layout, iPads the dock")
+        XCTAssertEqual(try inspect()["compact"] as? Bool, isPhone, "a window narrower than 600 pt uses the compact layout")
     }
 
     func testPanelTabsOpenOnePanelAtATimeAsASheet() throws {

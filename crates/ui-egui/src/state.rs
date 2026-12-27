@@ -436,6 +436,11 @@ pub struct UiState {
     /// The compact layout's panel sheet, `[x, y, width, height]` in points, as last laid out.
     #[serde(skip)]
     pub compact_sheet: Option<[f32; 4]>,
+    /// Active iPhone Duo fold in egui points, `[x, y, width, height]`. The wide layout keeps the
+    /// canvas and the dock on opposite sides of the crease. Compact chrome uses
+    /// [`crate::fold_layout::clear_of_fold`]. A window state, never saved.
+    #[serde(skip)]
+    pub fold: Option<[f32; 4]>,
     /// The wide layout's panels from before the compact layout first rearranged them: restored
     /// when the window is wide again, and the arrangement saved meanwhile.
     #[serde(skip)]
@@ -601,6 +606,7 @@ impl Default for UiState {
             narrow: false,
             compact_sheet: None,
             compact_wide: None,
+            fold: None,
             color_panel: Default::default(),
             brush_section: 0,
             brush_tab: 0,
