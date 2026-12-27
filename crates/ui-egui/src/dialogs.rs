@@ -214,6 +214,17 @@ fn size_id(place: egui::Id) -> egui::Id {
     place.with("size")
 }
 
+/// First open of a dialog while the fold is active: the top-left of the canvas side, so the
+/// dialog is not centred on the crease.
+fn fold_dialog_offset(app: &PhotocraftApp, ctx: &egui::Context) -> Option<egui::Vec2> {
+    let screen = ctx.content_rect();
+    let place = crate::fold_layout::canvas_rect(screen, app.ui.fold);
+    if place == screen || !place.is_positive() {
+        return None;
+    }
+    Some(egui::vec2((place.left() - screen.left() + 16.0).max(0.0), (place.top() - screen.top() + 16.0).max(0.0)))
+}
+
 /// The largest a resizable dialog of `fields` with smallest size `min` is dragged to: the window
 /// less a margin, and for Curves no wider than its graph can grow (#8984), so no blank column.
 fn resizable_max(ctx: &egui::Context, fields: &serde_json::Map<String, Value>, min: egui::Vec2) -> egui::Vec2 {
@@ -592,7 +603,10 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         // effects, extends down and right instead of re-centring.
         let pinned: Option<egui::Vec2> = ctx.data(|m| m.get_temp(id));
         let place = place_id(&d);
-        let start = pinned.or_else(|| ctx.data_mut(|m| m.get_persisted::<egui::Vec2>(place))).or_else(|| crate::blur_pins::first_place(&d.fields, ctx));
+        let start = pinned
+            .or_else(|| ctx.data_mut(|m| m.get_persisted::<egui::Vec2>(place)))
+            .or_else(|| crate::blur_pins::first_place(&d.fields, ctx))
+            .or_else(|| fold_dialog_offset(app, ctx));
         let mut drag = egui::Vec2::ZERO;
         let mut close_clicked = false;
         let mut sizing = false;
@@ -624,7 +638,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         // In the compact (phone) layout no dialog asks for more width than the window has, less
         // the dialog frame's margins and a gap each side; its body wraps within that.
         let phone = app.ui.compact.then(|| (ctx.content_rect().width() - 2.0 * f32::from(ctx.global_style().spacing.window_margin.left) - 16.0).max(200.0));
-        let fit = |w: f32| phone.map_or(w, |limit| w.min(limit));
+        let fold_side = {
+            let screen = ctx.content_rect();
+            let place = crate::fold_layout::canvas_rect(screen, app.ui.fold);
+            (place != screen).then(|| (place.width() - 24.0).max(200.0))
+        };
+        let fit = |w: f32| {
+            let w = phone.map_or(w, |limit| w.min(limit));
+            fold_side.map_or(w, |limit| w.min(limit))
+        };
         let resize = resizable.map(|size| {
             let min = resizable_min(&fields);
             let min = egui::vec2(fit(min.x), min.y);

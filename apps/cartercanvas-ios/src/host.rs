@@ -84,6 +84,8 @@ pub struct Host {
     shell_urls: std::sync::mpsc::Receiver<String>,
     /// Running on a Mac ([`Host::set_desktop`]).
     desktop: bool,
+    /// Active fold in the view's points, `[x, y, width, height]`.
+    fold: Option<[f32; 4]>,
 }
 
 impl Host {
@@ -164,6 +166,7 @@ impl Host {
             screenshots: Vec::new(),
             shell_urls: photocraft_engine::shell_open::connect(),
             desktop: false,
+            fold: None,
         })
     }
 
@@ -179,6 +182,16 @@ impl Host {
             self.surface_config.width = viewport.width_px.max(1);
             self.surface_config.height = viewport.height_px.max(1);
             self.surface.configure(&self.rs.device, &self.surface_config);
+            self.needs_frame = true;
+        }
+    }
+
+    /// Active fold in the Metal view's points. Non-finite values or a zero size clear it.
+    pub fn set_fold(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        let fold = [x, y, width, height];
+        let next = fold.iter().all(|v| v.is_finite()).then_some(fold).filter(|r| r[2] > 0.0 && r[3] > 0.0);
+        if self.fold != next {
+            self.fold = next;
             self.needs_frame = true;
         }
     }
@@ -302,12 +315,15 @@ impl Host {
         }
         self.app.raw_input_hook(&self.ctx, &mut raw);
         let ctx = self.ctx.clone();
+        let fold = self.fold;
         let (app, frame) = (&mut self.app, &mut self.frame);
         let output = ctx.run_ui(raw, |ui| {
             // The root Ui spans the whole screen; the app's panels stay clear of the Dynamic
             // Island, the rounded corners and the home indicator.
             let content = ui.ctx().content_rect();
             app.set_compact(content.width() < COMPACT_WIDTH);
+            let zoom = ui_zoom(ui.ctx().zoom_factor());
+            app.set_fold(fold.map(|[x, y, w, h]| [x / zoom, y / zoom, w / zoom, h / zoom]));
             app.logic(ui.ctx(), frame);
             ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| app.ui(ui, frame));
         });
@@ -690,6 +706,9 @@ mod tests {
         assert_eq!(touch_zoom(vec2(744.0, 1133.0)), TABLET_ZOOM, "iPad mini");
         assert_eq!(touch_zoom(vec2(320.0, 1376.0)), PHONE_ZOOM, "Slide Over");
         assert_eq!(touch_zoom(vec2(0.0, 0.0)), PHONE_ZOOM, "not laid out yet");
+        assert_eq!(touch_zoom(vec2(466.0, 678.0)), PHONE_ZOOM, "iPhone Duo outer display");
+        assert_eq!(touch_zoom(vec2(669.0, 951.0)), PHONE_ZOOM, "iPhone Duo inner display");
+        const { assert!(466.0 < COMPACT_WIDTH && 669.0 >= COMPACT_WIDTH) };
         assert!(photocraft_ui_egui::theme::AUTO_ZOOM_RANGE.contains(&TABLET_ZOOM) && photocraft_ui_egui::theme::AUTO_ZOOM_RANGE.contains(&PHONE_ZOOM));
     }
 

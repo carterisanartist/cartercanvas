@@ -39,7 +39,7 @@ fn rail(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
         .resizable(false)
         .exact_size(rw)
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(4, 8)))
-        .show(ui, |ui| {
+        .show(ui, |ui| crate::fold_layout::with_controls(ui, app.ui.fold, |ui| {
             // The separator is on the canvas side.
             let r = ui.max_rect();
             let x = if crate::direction::is_rtl() { r.right() + 6.0 } else { r.left() - 6.0 };
@@ -66,7 +66,7 @@ fn rail(app: &mut PhotocraftApp, ui: &mut egui::Ui, t: &Tokens) {
                     }
                 }
             }
-        });
+        }));
 }
 
 /// The dock's narrowest width (points). It is the right dock, on the left in a right-to-left UI.

@@ -15,7 +15,10 @@ final class EngineViewController: UIViewController {
     private var callbacks = CCHostCallbacks()
     private var pendingOpen: [URL] = []
     private var startFailed = false
-    private var lastSize: (UInt32, UInt32, Float, UIEdgeInsets)?
+    private var lastSize: (UInt32, UInt32, Float, UIEdgeInsets, CGRect)?
+    /// Held so the hinge handler stays alive. Typed as `UIInteraction` because `UIHingeInteraction`
+    /// needs iOS 27.1 and this app still deploys to iOS 17.
+    private var hinge: UIInteraction?
     private var keyRepeat: KeyRepeat?
 
     override var prefersStatusBarHidden: Bool { true }
@@ -38,6 +41,13 @@ final class EngineViewController: UIViewController {
         keyInput.isUserInteractionEnabled = false
         canvasView.addSubview(keyInput)
         canvasView.addInteraction(UIDropInteraction(delegate: self))
+        if #available(iOS 27.1, *) {
+            let hinge = UIHingeInteraction { [weak self] _, _ in
+                self?.resize(force: true)
+            }
+            canvasView.addInteraction(hinge)
+            self.hinge = hinge
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
     }
@@ -64,7 +74,20 @@ final class EngineViewController: UIViewController {
     // MARK: Engine lifecycle
 
     private var scale: CGFloat {
-        view.window?.windowScene?.screen.scale ?? traitCollection.displayScale
+        let scale = traitCollection.displayScale
+        return scale > 0 ? scale : 1
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.displayScale != traitCollection.displayScale {
+            resize(force: true)
+        }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        resize()
     }
 
     private func pixelSize() -> (UInt32, UInt32) {
@@ -183,16 +206,22 @@ final class EngineViewController: UIViewController {
         let s = scale
         let (w, h) = pixelSize()
         var insets = canvasView.safeAreaInsets
+        let regions = ReservedRegions.read(from: canvasView)
+        insets = ReservedRegions.includingOcclusions(insets, regions.occlusions, in: canvasView.bounds)
         insets.bottom = max(insets.bottom, keyboardOverlap)
-        if !force, let last = lastSize, last.0 == w, last.1 == h, last.2 == Float(s), last.3 == insets { return }
-        lastSize = (w, h, Float(s), insets)
+        let fold = regions.fold
+        if !force, let last = lastSize, last.0 == w, last.1 == h, last.2 == Float(s), last.3 == insets, last.4 == fold { return }
+        lastSize = (w, h, Float(s), insets, fold)
         canvasView.contentScaleFactor = s
         canvasView.metalLayer.contentsScale = s
         cc_resize(engine, w, h, Float(s), Float(insets.top), Float(insets.left), Float(insets.bottom), Float(insets.right))
+        cc_set_fold(engine, Float(fold.origin.x), Float(fold.origin.y), Float(fold.width), Float(fold.height))
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
         guard let engine else { return }
+        // Reserved regions can change without the view resizing, when the fold becomes active.
+        resize()
         _ = cc_frame(engine, CACurrentMediaTime())
     }
 

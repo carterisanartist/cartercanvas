@@ -66,8 +66,10 @@ pub fn phone_bars(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         let full = ui.max_rect();
         ui.painter().hline(full.x_range(), full.top() + 0.5, Stroke::new(1.0, t.separator));
-        let tools = Rect::from_min_size(pos2(full.left(), full.top() + 1.0), vec2(full.width(), TOOL_ROW));
-        let tabs = Rect::from_min_max(pos2(full.left(), tools.bottom()), full.max);
+        // A partial fold splits the bar. Keep the tools and tabs on the larger side of the crease.
+        let clear = crate::fold_layout::clear_of_fold(full, app.ui.fold);
+        let tools = Rect::from_min_size(pos2(clear.left(), clear.top() + 1.0), vec2(clear.width(), TOOL_ROW));
+        let tabs = Rect::from_min_max(pos2(clear.left(), tools.bottom()), clear.max);
         ui.scope_builder(UiBuilder::new().max_rect(tools), |ui| tool_strip(app, ui, &t));
         ui.scope_builder(UiBuilder::new().max_rect(tabs), |ui| tab_bar(app, ui, &t));
     });

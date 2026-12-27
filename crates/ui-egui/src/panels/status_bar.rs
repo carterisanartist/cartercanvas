@@ -13,7 +13,7 @@ pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     egui::Panel::bottom("status_bar")
         .exact_size(status_bar_heights(&t).0)
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(10, 0)))
-        .show(ui, |ui| {
+        .show(ui, |ui| crate::fold_layout::with_canvas(ui, app.ui.fold, |ui| {
             let control_h = status_bar_heights(&t).1;
             // Read from the right in a right-to-left UI, with the trailing group at the left.
             crate::direction::horizontal_centered(ui, |ui| {
@@ -89,7 +89,7 @@ pub fn status_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                     }
                 });
             });
-        });
+        }));
 }
 
 /// Narrower than this, a status message is left out rather than truncated to a few letters.

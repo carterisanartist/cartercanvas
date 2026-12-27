@@ -34,7 +34,7 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             },
         ))
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 }))
-        .show(ui, |ui| {
+        .show(ui, |ui| crate::fold_layout::with_canvas(ui, app.ui.fold, |ui| {
             let full = ui.max_rect();
             // Only the free gap between the menus and the far-end controls drags the window: a
             // press on a menu title must open the menu, never move the window. The gap is last
@@ -167,7 +167,7 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 let x = if rtl { free.1 - TITLE_GAP - g.size().x } else { free.0 + TITLE_GAP };
                 ui.painter().galley(egui::pos2(x, full.center().y - g.size().y / 2.0), g, t.text_dim);
             }
-        });
+        }));
     if custom {
         crate::titlebar::caption_buttons(app, ui, bar.response.rect);
     }
