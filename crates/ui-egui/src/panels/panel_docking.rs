@@ -854,9 +854,10 @@ fn presented(mut layout: Layout<String>, collapsed: &std::collections::HashSet<S
     layout
 }
 
-/// While the fold is active, the canvas stays on one side of the crease and the dock on the
-/// other. A vertical fold puts the canvas on the leading side. A horizontal fold puts the
-/// canvas above the crease and the dock below, where the controls are easier to reach.
+/// While the fold is active, the canvas stays on the viewing side. A vertical fold puts the
+/// canvas on the leading side and the dock on the trailing side. A horizontal fold puts the
+/// canvas above the crease and one tabbed panel below, so Layers stays usable instead of
+/// every group being squeezed into a short stack.
 fn fold_presented(layout: Layout<String>, area: egui::Rect, fold: Option<[f32; 4]>, rtl: bool) -> Layout<String> {
     let Some(sides) = crate::fold_layout::sides(area, fold) else { return layout };
     let Some(root) = layout.root.clone() else { return layout };
@@ -879,56 +880,22 @@ fn fold_presented(layout: Layout<String>, area: egui::Rect, fold: Option<[f32; 4
         if dock_span < 120.0 || canvas_span < 120.0 {
             return layout;
         }
-        // A dock is only valid on a window edge reached through horizontal splits. Below the
-        // crease it becomes an ordinary stack of the same groups.
-        Node::Split { axis: SplitAxis::Vertical, size: SplitSize::FixedSecond(dock_span), first: Box::new(canvas), second: Box::new(unwrap_docks(dock)) }
+        // Below the crease the dock becomes one tabbed panel. A dock node is only valid on a
+        // window edge, and stacking every group would leave each one too short to edit in.
+        Node::Split { axis: SplitAxis::Vertical, size: SplitSize::FixedSecond(dock_span), first: Box::new(canvas), second: Box::new(editor_tabs(&dock)) }
     };
     Layout { root: Some(root), floating: layout.floating }
 }
 
-/// Replaces dock columns with splits and tab groups, so the panels can sit away from a window edge.
-fn unwrap_docks(node: Node<String>) -> Node<String> {
-    match node {
-        Node::Split { axis, size, first, second } => Node::Split {
-            axis,
-            size,
-            first: Box::new(unwrap_docks(*first)),
-            second: Box::new(unwrap_docks(*second)),
-        },
-        Node::Dock { columns, .. } => columns_node(columns).unwrap_or(Node::Tabs { panels: Vec::new(), active: 0 }),
-        other => other,
+/// One tab well of the dock's panels, with Layers in front when it is open.
+fn editor_tabs(dock: &Node<String>) -> Node<String> {
+    let layout = Layout { root: Some(dock.clone()), floating: Vec::new() };
+    let mut panels: Vec<String> = layout.panels().into_iter().filter(|panel| panel.as_str() != CANVAS).cloned().collect();
+    if let Some(index) = panels.iter().position(|panel| panel == "layers") {
+        let layers = panels.remove(index);
+        panels.insert(0, layers);
     }
-}
-
-fn columns_node(columns: Vec<craft_ui::docking::Column<String>>) -> Option<Node<String>> {
-    let mut nodes = columns.into_iter().filter_map(column_node);
-    let mut node = nodes.next()?;
-    for next in nodes {
-        node = Node::Split {
-            axis: SplitAxis::Horizontal,
-            size: SplitSize::Ratio(0.5),
-            first: Box::new(node),
-            second: Box::new(next),
-        };
-    }
-    Some(node)
-}
-
-fn column_node(column: craft_ui::docking::Column<String>) -> Option<Node<String>> {
-    let mut groups = column.groups.into_iter().filter(|group| !group.panels.is_empty()).map(|group| Node::Tabs {
-        active: group.active.min(group.panels.len().saturating_sub(1)),
-        panels: group.panels,
-    });
-    let mut node = groups.next()?;
-    for next in groups {
-        node = Node::Split {
-            axis: SplitAxis::Vertical,
-            size: SplitSize::Ratio(0.5),
-            first: Box::new(node),
-            second: Box::new(next),
-        };
-    }
-    Some(node)
+    Node::Tabs { active: 0, panels }
 }
 
 /// `node` with the canvas removed. `None` when the canvas was the only panel.

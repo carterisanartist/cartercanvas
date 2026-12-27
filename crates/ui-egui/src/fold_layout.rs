@@ -1,7 +1,7 @@
-//! Keep interactive chrome off an iPhone Duo fold.
+//! Keep an image editor usable on an iPhone Duo fold.
 //!
-//! The canvas may span the crease. Tool strips, panel tabs, and the compact sheet move onto the
-//! larger remaining side so a control is not sitting on the hinge.
+//! The document stays on the viewing side. Tool options, the title, and the status stay with
+//! the canvas. Tool strips and panels move to the working side, clear of the crease.
 
 use egui::{Pos2, Rect, vec2};
 
@@ -25,6 +25,20 @@ pub struct FoldSides {
 pub fn clear_of_fold(area: Rect, fold: Option<[f32; 4]>) -> Rect {
     let Some(sides) = sides(area, fold) else { return area };
     pick_side(area, sides.first, sides.second, sides.vertical)
+}
+
+/// Where the document and its options stay: the leading side of a vertical fold, or the upper
+/// side of a horizontal one, when that side can hold the canvas.
+pub fn canvas_rect(area: Rect, fold: Option<[f32; 4]>) -> Rect {
+    let Some(sides) = sides(area, fold) else { return area };
+    let span = |r: Rect| if sides.vertical { r.width() } else { r.height() };
+    if span(sides.first) >= MIN_SIDE {
+        sides.first
+    } else if span(sides.second) >= MIN_SIDE {
+        sides.second
+    } else {
+        area
+    }
 }
 
 /// Where controls go while the fold is active: the trailing side of a vertical fold, or the
@@ -62,7 +76,16 @@ pub fn sides(area: Rect, fold: Option<[f32; 4]>) -> Option<FoldSides> {
 /// Draws `add` inside [`control_rect`] when the fold crosses this bar, and leaves the bar's
 /// background across the crease.
 pub fn with_controls<R>(ui: &mut egui::Ui, fold: Option<[f32; 4]>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let clear = control_rect(ui.max_rect(), fold);
+    scope(ui, control_rect(ui.max_rect(), fold), add)
+}
+
+/// Draws `add` on the canvas side of the fold, so tool options and document status stay with
+/// the image.
+pub fn with_canvas<R>(ui: &mut egui::Ui, fold: Option<[f32; 4]>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    scope(ui, canvas_rect(ui.max_rect(), fold), add)
+}
+
+fn scope<R>(ui: &mut egui::Ui, clear: Rect, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     if clear == ui.max_rect() || !clear.is_positive() {
         add(ui)
     } else {
@@ -135,5 +158,13 @@ mod tests {
         let horizontal = control_rect(area(), Some([0.0, 280.0, 800.0, 30.0]));
         assert_eq!(horizontal.top(), 310.0);
         assert_eq!(control_rect(area(), None), area());
+    }
+
+    #[test]
+    fn the_canvas_keeps_the_leading_or_upper_side() {
+        let vertical = canvas_rect(area(), Some([300.0, 0.0, 40.0, 600.0]));
+        assert_eq!(vertical.right(), 300.0);
+        let horizontal = canvas_rect(area(), Some([0.0, 280.0, 800.0, 30.0]));
+        assert_eq!(horizontal.bottom(), 280.0);
     }
 }

@@ -211,3 +211,13 @@ fn a_dock_below_a_horizontal_fold_is_unwrapped() {
     let Some(Node::Split { second, .. }) = folded.root else { panic!("fold split") };
     assert!(matches!(second.as_ref(), Node::Tabs { panels, .. } if panels == &["layers".to_owned()]));
 }
+
+#[test]
+fn a_folded_editor_puts_layers_in_front_of_the_other_panels() {
+    let area = egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(600.0, 820.0));
+    let dock = Node::Tabs { panels: vec!["color".into(), "layers".into(), "properties".into()], active: 0 };
+    let layout = Layout { root: Some(with_canvas(dock, 300.0)), floating: Vec::new() };
+    let folded = fold_presented(layout, area, Some([0.0, 400.0, 600.0, 36.0]), false);
+    let Some(Node::Split { second, .. }) = folded.root else { panic!("fold split") };
+    assert!(matches!(second.as_ref(), Node::Tabs { panels, active: 0 } if panels.first().map(String::as_str) == Some("layers")));
+}
