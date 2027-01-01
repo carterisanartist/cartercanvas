@@ -12,6 +12,13 @@ pub(super) fn wanted(app: &PhotocraftApp, rect: Rect) -> f32 {
     if !crate::panels::phone(app) {
         return 0.0;
     }
+    if app.ui.compact_sheet.is_some_and(|[x, y, width, height]| {
+        let sheet = Rect::from_min_size(egui::pos2(x, y), vec2(width, height));
+        width < rect.width() * 0.75 || !sheet.shrink(1.0).intersects(rect)
+    }) {
+        // A sheet on one side of a fold leaves the canvas on the other side showing.
+        return 0.0;
+    }
     lift_under(rect, crate::panel_docking::sheet_top(app))
 }
 

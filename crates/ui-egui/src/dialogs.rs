@@ -596,7 +596,11 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         let mut drag = egui::Vec2::ZERO;
         let mut close_clicked = false;
         let mut sizing = false;
+        let content = ctx.content_rect();
+        let screen = crate::duo::dialog_area(ctx, content);
+        let folded = screen != content;
         let area = match start {
+            _ if folded => egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, screen.center() - content.center()),
             Some(offset) => egui::Modal::default_area(id).anchor(egui::Align2::LEFT_TOP, offset),
             None => egui::Modal::default_area(id),
         };
@@ -623,13 +627,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         let remembered = if is_curves(&fields) { ctx.data_mut(|m| m.get_persisted::<egui::Vec2>(size_id(place))) } else { None };
         // In the compact (phone) layout no dialog asks for more width than the window has, less
         // the dialog frame's margins and a gap each side; its body wraps within that.
-        let phone = app.ui.compact.then(|| (ctx.content_rect().width() - 2.0 * f32::from(ctx.global_style().spacing.window_margin.left) - 16.0).max(200.0));
+        let phone = (app.ui.compact || folded).then(|| (screen.width() - 2.0 * f32::from(ctx.global_style().spacing.window_margin.left) - 16.0).max(200.0));
         let fit = |w: f32| phone.map_or(w, |limit| w.min(limit));
         let resize = resizable.map(|size| {
             let min = resizable_min(&fields);
             let min = egui::vec2(fit(min.x), min.y);
             let max = resizable_max(ctx, &fields, min);
-            (remembered.unwrap_or(size), min, egui::vec2(fit(max.x), max.y))
+            let min = if folded { egui::vec2(min.x, min.y.min((screen.height() - 40.0).max(120.0))) } else { min };
+            let max_y = if folded { max.y.min((screen.height() - 40.0).max(min.y)) } else { max.y };
+            (remembered.unwrap_or(size), min, egui::vec2(fit(max.x), max_y))
         });
         let mut given = None;
         // On a touch screen the body scrolls within the visible area (the host takes the
@@ -638,7 +644,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         let chrome_id = id.with("touch-chrome");
         let touch_body_height = (crate::theme::touch(ctx) && !web && resizable.is_none()).then(|| {
             let chrome = ctx.data(|m| m.get_temp::<f32>(chrome_id)).unwrap_or(TOUCH_CHROME);
-            touch_body_max(ctx.content_rect().height(), chrome)
+            touch_body_max(screen.height(), chrome)
         });
         let mut body_height = 0.0_f32;
         let modal = show_modal(modal, ctx, id, resize, interactive, |ui| {
@@ -654,7 +660,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 ui.set_min_width(fit(if curves { 300.0 } else { 380.0 }));
             }
             // A resizable dialog's contents fill its resizable area (#7420), the others the window.
-            let room = if resizable.is_some() { available.x } else { fit((ctx.content_rect().width() - 48.0).max(380.0)) };
+            let room = if resizable.is_some() { available.x } else { fit((screen.width() - 48.0).max(380.0)) };
             let wide = crate::prefs_ui::width(&d.fields, room).map(fit);
             if let Some(w) = wide {
                 ui.set_min_width(w.min(460.0));
@@ -768,7 +774,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             ctx.data_mut(|m| m.insert_persisted(size_id(place), size));
         }
         // Pin once laid out at its real size (the first frame is an invisible sizing pass).
-        if !sizing && (web || pinned.is_none() || drag != egui::Vec2::ZERO) {
+        if !sizing && !folded && (web || pinned.is_none() || drag != egui::Vec2::ZERO) {
             let screen = ctx.content_rect();
             // Keep the whole dialog (and so its title bar) on screen.
             let room = (screen.size() - modal.response.rect.size()).max(egui::Vec2::ZERO);

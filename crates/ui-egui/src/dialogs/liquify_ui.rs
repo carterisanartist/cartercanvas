@@ -979,16 +979,18 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         painter.line_segment([title.left_bottom(), title.right_bottom()], Stroke::new(1.0, t.separator));
         let pct = if d.zoom > 0.0 { d.zoom * 100.0 } else { 100.0 };
         painter.text(
-            title.center(),
+            crate::duo::title_center(ctx, title),
             Align2::CENTER_CENTER,
             format!("{} ({}, {:.0}%)", tl!("Liquify…").trim_end_matches('…'), d.layer_name, pct),
             FontId::proportional(13.0),
             t.text,
         );
         let body = ERect::from_min_max(pos2(full.left(), title.bottom()), full.max);
-        let left = draw_tool_strip(ui, &painter, &t, d, body);
+        let folded = crate::duo::panes(ctx, body);
+        let stage = folded.map_or(body, |(a, _)| a);
+        let left = draw_tool_strip(ui, &painter, &t, d, stage);
         // Right properties panel.
-        let right = ERect::from_min_size(pos2(body.right() - RIGHT_W, body.top()), vec2(RIGHT_W, body.height()));
+        let right = folded.map_or_else(|| ERect::from_min_size(pos2(body.right() - RIGHT_W, body.top()), vec2(RIGHT_W, body.height())), |(_, b)| b);
         painter.rect_filled(right, 0.0, t.dock);
         painter.line_segment([right.left_top(), right.left_bottom()], Stroke::new(1.0, t.separator));
         let mut props = ui.new_child(egui::UiBuilder::new().max_rect(right.shrink2(vec2(14.0, 12.0))));
@@ -1067,7 +1069,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             );
         });
         // Footer buttons.
-        let foot = ERect::from_min_size(pos2(right.left() + 14.0, right.bottom() - 48.0), vec2(RIGHT_W - 28.0, 32.0));
+        let foot = ERect::from_min_size(pos2(right.left() + 14.0, right.bottom() - 48.0), vec2(right.width() - 28.0, 32.0));
         let mut fb = ui.new_child(egui::UiBuilder::new().max_rect(foot).layout(egui::Layout::right_to_left(egui::Align::Center)));
         if let Some(role) = widgets::dialog_buttons(
             &mut fb,
@@ -1079,7 +1081,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             action = Some(if role == widgets::ButtonRole::Default { "ok" } else { "cancel" });
         }
         // Preview.
-        let area = ERect::from_min_max(pos2(left.right(), body.top()), pos2(right.left(), body.bottom()));
+        let area = ERect::from_min_max(pos2(left.right(), body.top()), if folded.is_some() { stage.max } else { pos2(right.left(), body.bottom()) });
         painter.rect_filled(area, 0.0, t.canvas);
         let (cw, ch) = (d.canvas.width() as f32, d.canvas.height() as f32);
         if d.zoom <= 0.0 {

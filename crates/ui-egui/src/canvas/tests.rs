@@ -1368,7 +1368,7 @@ fn phone_start_screen_fits_and_drops_keyboard_hints() {
         PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::default());
         h.state_mut().1 = true;
         h.run_steps(3);
-        for label in ["PhotoCraft", "open source", "New document", "Open…", "Create a new document", "Open a photo or PSD from Files"] {
+        for label in ["PhotoCraft", "New document", "Open…", "Create a new document", "Open a photo or PSD from Files"] {
             let nodes: Vec<_> = h.query_all_by_label_contains(label).collect();
             assert!(!nodes.is_empty(), "`{label}` is shown at {width} points");
             for node in nodes {
@@ -1464,6 +1464,40 @@ fn photo_library_home_leads_with_photos_and_lists_recents_as_pictures() {
     h.get_by_label("New Canvas").click();
     h.run_steps(2);
     assert!(h.state().0.ui.dialogs.iter().any(|d| d.kind == crate::state::DialogKind::NewDocument), "New Canvas opens New Document");
+}
+
+/// The open inner screen puts the ways in beside recent work, and an empty recent side still
+/// says what belongs there instead of leaving the fold blank.
+#[test]
+fn a_wide_home_puts_recent_work_beside_the_ways_in() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services { photos: true, ..Default::default() });
+    app.ui.compact = true;
+    app.ui.touch = true;
+    let pose = crate::duo::poses().into_iter().find(|p| p.name == "inner").expect("inner pose");
+    let scene = pose.scene.clone();
+    let mut h = egui_kittest::Harness::builder().with_size(pose.size).build_ui_state(
+        |ui, (app, ready): &mut (PhotocraftApp, bool)| {
+            if *ready {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| document_area(app, ui));
+            }
+        },
+        (app, false),
+    );
+    PhotocraftApp::setup_context(&h.ctx, crate::theme::ThemeKind::default());
+    crate::duo::set_scene(&h.ctx, scene);
+    h.state_mut().1 = true;
+    h.run_steps(4);
+    let photo = h.get_by_label("Choose a Photo").rect();
+    let square = h.get_by_label("Square").rect();
+    let recent = h.get_by_label("Photos and canvases you open show up here.").rect();
+    assert!(square.left() > photo.right(), "a blank canvas starts beside the ways in: {photo:?} {square:?}");
+    assert!(recent.left() > photo.right(), "recent work sits beside the ways in: {photo:?} {recent:?}");
+    assert!(photo.left() >= -0.5 && recent.right() <= pose.size.x + 0.5, "both sides stay on screen");
+    h.get_by_label("Square").click();
+    h.run_steps(3);
+    let doc = h.state().0.session.active().expect("Square opens a canvas");
+    assert_eq!((doc.doc.size.width, doc.doc.size.height), (1080, 1080));
 }
 
 /// Tapping the picture of a file that was deleted takes it off Recent and says so, instead of

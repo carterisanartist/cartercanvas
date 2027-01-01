@@ -46,6 +46,16 @@ final class MetalCanvasView: UIView {
         nil
     }
 
+    let duo = DuoSceneObserver()
+
+    // Keeps `updateConstraints()` running, where UIKit tracks the reserved regions read.
+    override class var requiresConstraintBasedLayout: Bool { true }
+
+    override func updateConstraints() {
+        duo.refresh(self)
+        super.updateConstraints()
+    }
+
     // MARK: Touches and Apple Pencil
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

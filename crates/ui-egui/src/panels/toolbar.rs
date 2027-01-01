@@ -225,9 +225,12 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                                         } else {
                                             (egui::Align2::LEFT_TOP, anchor.right_top() + vec2(6.0, 0.0))
                                         };
-                                        let area = egui::Area::new(key.with("flyout")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(pos).show(
-                                            ui.ctx(),
-                                            |ui| {
+                                        let area = egui::Area::new(key.with("flyout"))
+                                            .order(egui::Order::Foreground)
+                                            .pivot(pivot)
+                                            .fixed_pos(pos)
+                                            .constrain_to(crate::duo::pane_near(ui.ctx(), ui.ctx().content_rect(), pos))
+                                            .show(ui.ctx(), |ui| {
                                                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                                                     let label_w = slot
                                                         .iter()
@@ -286,8 +289,7 @@ pub fn toolbar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                                                         }
                                                     }
                                                 });
-                                            },
-                                        );
+                                            });
                                         // Any press outside the flyout and its button closes it, as in Photoshop: a
                                         // drag on the canvas (cropping, painting) isn't a click (#4460).
                                         let pressed_outside = ui.input(|i| {

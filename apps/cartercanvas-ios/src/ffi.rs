@@ -11,7 +11,7 @@ use eframe::wgpu;
 use egui::{Event, Modifiers};
 
 use crate::callbacks::{Callbacks, CcHostCallbacks, DialogKind, ImageSink};
-use crate::host::{Host, Viewport};
+use crate::host::{Host, SurfaceTarget, Viewport};
 use crate::input::CcTouch;
 use crate::services::Dirs;
 use crate::{keys, logging};
@@ -54,14 +54,32 @@ fn with_app<R>(app: *mut CcApp, name: &str, fallback: R, f: impl FnOnce(&mut Hos
     guard(name, fallback, || f(&mut app.host))
 }
 
-/// A wgpu surface on the host's `CAMetalLayer`.
-pub(crate) fn surface_from_layer(instance: &wgpu::Instance, layer: *mut c_void) -> Result<wgpu::Surface<'static>, String> {
-    if layer.is_null() {
-        return Err("no Metal layer".into());
+/// A wgpu surface on the host's `CAMetalLayer` or `ANativeWindow`.
+pub(crate) fn surface_from_target(instance: &wgpu::Instance, target: SurfaceTarget) -> Result<wgpu::Surface<'static>, String> {
+    match target {
+        #[cfg(target_vendor = "apple")]
+        SurfaceTarget::MetalLayer(layer) => {
+            if layer.is_null() {
+                return Err("no Metal layer".into());
+            }
+            // SAFETY: `layer` is a live `CAMetalLayer` owned by the host's view, which outlives
+            // the host (`cc_destroy` runs before the view goes away).
+            unsafe { instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer)) }.map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        SurfaceTarget::MetalLayer(_) => Err("Metal layers exist only on Apple platforms".into()),
+        SurfaceTarget::AndroidWindow(window) => {
+            use eframe::wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+            let window = std::ptr::NonNull::new(window).ok_or("no Android window")?;
+            let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+                raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window)),
+            };
+            // SAFETY: `window` is an `ANativeWindow` the Android host holds a reference to until
+            // after `Host::detach_window` (which drops this surface) or the host is dropped.
+            unsafe { instance.create_surface_unsafe(target) }.map_err(|e| e.to_string())
+        }
     }
-    // SAFETY: `layer` is a live `CAMetalLayer` owned by the host's view, which outlives the host
-    // (`cc_destroy` runs before the view goes away).
-    unsafe { instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer)) }.map_err(|e| e.to_string())
 }
 
 /// The control server's port and token from the launch environment (`CARTERCANVAS_CONTROL_PORT`,
@@ -102,7 +120,7 @@ pub extern "C" fn cc_create(
         logging::install(&dirs.config);
         log::info!("CarterCanvas {} starting: {width_px}×{height_px} px @{scale}x", env!("CARGO_PKG_VERSION"));
         let viewport = Viewport { width_px, height_px, scale, insets: [0.0; 4] };
-        match Host::new(layer, viewport, dirs, Callbacks::new(table), control_from_env()) {
+        match Host::new(SurfaceTarget::MetalLayer(layer), viewport, dirs, Callbacks::new(table), control_from_env()) {
             Ok(host) => Box::into_raw(Box::new(CcApp { host })),
             Err(e) => {
                 log::error!("CarterCanvas couldn't start: {e}");
@@ -128,6 +146,43 @@ pub extern "C" fn cc_destroy(app: *mut CcApp) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cc_resize(app: *mut CcApp, width_px: u32, height_px: u32, scale: f32, top: f32, left: f32, bottom: f32, right: f32) {
     with_app(app, "cc_resize", (), |h| h.resize(Viewport { width_px, height_px, scale, insets: [top, left, bottom, right] }));
+}
+
+/// The scene's bar edge and reserved areas in view points (`cc_set_scene` in the header).
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_set_scene(app: *mut CcApp, edge: u32, rects: *const f32, count: usize) {
+    let count = count.min(16);
+    let rects: &[f32] = if rects.is_null() || count == 0 {
+        &[]
+    } else {
+        // SAFETY: the host passes `count` rectangles of four floats that live for the call.
+        unsafe { std::slice::from_raw_parts(rects, count * 4) }
+    };
+    with_app(app, "cc_set_scene", (), |h| h.set_scene(edge, rects));
+}
+
+/// The open document for the other screen. Same returns as a picture call: 1 copied, 0 buffer
+/// too small, -1 nothing to show.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_viewer_frame(app: *mut CcApp, width: *mut u32, height: *mut u32, rgba: *mut u8, len: usize) -> i32 {
+    if width.is_null() || height.is_null() {
+        return -1;
+    }
+    with_app(app, "cc_viewer_frame", -1, |h| {
+        let Some((_, w, hgt, px)) = h.viewer_picture() else { return -1 };
+        // SAFETY: the host passes writable width and height for the call.
+        unsafe {
+            *width = w;
+            *height = hgt;
+        }
+        let need = px.len();
+        if rgba.is_null() || len < need {
+            return 0;
+        }
+        // SAFETY: the host passes a buffer of `len` bytes that lives for the call.
+        unsafe { std::ptr::copy_nonoverlapping(px.as_ptr(), rgba, need) };
+        1
+    })
 }
 
 /// A display-link tick (`CACurrentMediaTime()` seconds). Returns `CC_FRAME_*` bits.

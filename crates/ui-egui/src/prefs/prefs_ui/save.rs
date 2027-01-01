@@ -304,6 +304,55 @@ fn autosave(app: &mut PhotocraftApp) {
     }
 }
 
+/// Write every document changed since its last autosave to crash recovery now, whatever the timer
+/// and preference, and wait for the writes. For a phone or tablet app going to the background,
+/// which the system may end without another word. Returns how many documents were written; an
+/// error names each one that wasn't.
+pub fn save_unsaved_now(app: &mut PhotocraftApp) -> Result<usize, String> {
+    let jobs: Vec<_> = app
+        .session
+        .documents()
+        .iter()
+        .filter(|d| d.is_dirty() && app.prefs_rt.autosaved.get(&d.doc.id) != Some(&d.revision))
+        .map(|d| (d.doc.clone(), d.revision, d.path.clone()))
+        .collect();
+    let mut failed: Vec<String> = Vec::new();
+    if let Some(save) = app.services.autosave.as_mut() {
+        for (doc, revision, path) in &jobs {
+            match save(doc, *revision, path.as_deref()) {
+                Ok(()) => {
+                    app.prefs_rt.autosave_pending.insert(doc.id, *revision);
+                }
+                Err(e) => failed.push(format!("{}: {e}", doc.name)),
+            }
+        }
+    } else if !jobs.is_empty() {
+        return Err("no crash-recovery autosave".into());
+    }
+    if let Some(flush) = app.services.flush_autosaves.as_mut() {
+        // The flush also finishes a timed autosave still being written, and hands over its result
+        // here instead of to `autosave`, so nothing stays pending afterwards.
+        for (id, revision, result) in flush() {
+            let id = DocId(id);
+            match result {
+                Ok(()) => {
+                    app.prefs_rt.autosaved.insert(id, revision);
+                }
+                Err(e) => failed.push(e),
+            }
+        }
+        app.prefs_rt.autosave_pending.clear();
+    } else if app.services.autosave_results.is_none() {
+        // Synchronous services report completion on return.
+        app.prefs_rt.autosaved.extend(app.prefs_rt.autosave_pending.drain());
+    }
+    let written = jobs.iter().filter(|(doc, revision, _)| app.prefs_rt.autosaved.get(&doc.id) == Some(revision)).count();
+    if failed.is_empty() && written < jobs.len() {
+        failed.push(format!("{} of {} writes weren't confirmed", jobs.len() - written, jobs.len()));
+    }
+    if failed.is_empty() { Ok(written) } else { Err(failed.join("; ")) }
+}
+
 /// Force the autosave timer to fire on the next tick (tests, `prefs` changes).
 pub fn autosave_now(app: &mut PhotocraftApp) {
     app.prefs_rt.next_autosave_ms = f64::MIN_POSITIVE;

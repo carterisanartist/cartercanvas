@@ -102,7 +102,7 @@ pub use options_bar::options_bar;
 use options_bar::options_bar_height;
 pub(crate) use options_bar::{FIXED_SIZE_MAX_PX, opt_label};
 pub use panel_state::{migrate_panel_state, panel_state_id, remember_panel_state};
-pub use phone_bars::{home_over_documents, phone, phone_bars, phone_bars_height, phone_overlays};
+pub use phone_bars::{folded_editor, home_over_documents, phone, phone_bars, phone_bars_height, phone_overlays, phone_rail};
 pub use properties::properties_window;
 #[cfg(test)]
 use properties::{adjustments_grid, properties_body};

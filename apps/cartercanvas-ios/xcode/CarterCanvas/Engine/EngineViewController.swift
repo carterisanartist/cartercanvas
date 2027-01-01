@@ -30,6 +30,11 @@ final class EngineViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         canvasView.engine = { [weak self] in self?.engine }
+        CanvasEngineLink.engine = { [weak self] in self?.engine }
+        canvasView.duo.attach(to: canvasView) { [weak self] in
+            self?.resize()
+            self?.reportScene()
+        }
         keyInput.engine = { [weak self] in self?.engine }
         keyInput.presses = { [weak self] presses, down in self?.handlePresses(presses, down: down) ?? presses }
         keyInput.dismissedBySystem = { [weak self] in
@@ -45,6 +50,7 @@ final class EngineViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        ViewerAccessory.install(on: self)
     }
 
     override func viewDidLayoutSubviews() {
@@ -54,6 +60,16 @@ final class EngineViewController: UIViewController {
         } else {
             resize()
         }
+        canvasView.duo.refresh(canvasView)
+        reportScene()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        resize()
+        canvasView.setNeedsUpdateConstraints()
+        canvasView.duo.refresh(canvasView)
+        reportScene()
     }
 
     override func didReceiveMemoryWarning() {
@@ -182,7 +198,7 @@ final class EngineViewController: UIViewController {
         guard let engine else { return }
         let s = scale
         let (w, h) = pixelSize()
-        var insets = canvasView.safeAreaInsets
+        var insets = DuoScene.insets(for: canvasView)
         insets.bottom = max(insets.bottom, keyboardOverlap)
         if !force, let last = lastSize, last.0 == w, last.1 == h, last.2 == Float(s), last.3 == insets { return }
         lastSize = (w, h, Float(s), insets)
@@ -191,8 +207,20 @@ final class EngineViewController: UIViewController {
         cc_resize(engine, w, h, Float(s), Float(insets.top), Float(insets.left), Float(insets.bottom), Float(insets.right))
     }
 
+    /// The bar edge, fold and covered areas iOS reports for this scene.
+    private func reportScene() {
+        guard let engine else { return }
+        let scene = canvasView.duo.scene
+        let rects = scene.rects
+        rects.withUnsafeBufferPointer { buffer in
+            cc_set_scene(engine, scene.edge.rawValue, buffer.baseAddress, buffer.count / 4)
+        }
+    }
+
     fileprivate func tick(_ link: CADisplayLink) {
         guard let engine else { return }
+        canvasView.duo.refresh(canvasView)
+        reportScene()
         _ = cc_frame(engine, CACurrentMediaTime())
     }
 

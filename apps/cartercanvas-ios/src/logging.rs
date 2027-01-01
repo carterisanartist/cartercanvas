@@ -11,6 +11,15 @@ struct Logger {
 
 static LOGGER: OnceLock<Logger> = OnceLock::new();
 
+/// Where log lines go besides the file, for platforms where standard error goes nowhere (Android
+/// sends them to logcat).
+static SINK: OnceLock<fn(log::Level, &str)> = OnceLock::new();
+
+/// Send every log line to `sink` too (once; later calls are ignored). Call before [`install`].
+pub fn set_sink(sink: fn(log::Level, &str)) {
+    let _ = SINK.set(sink);
+}
+
 /// Largest log file kept; a bigger one is moved to `cartercanvas.1.log` at the next launch.
 const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -25,7 +34,12 @@ impl log::Log for Logger {
             return;
         }
         let line = format!("[{}] {}: {}\n", record.level(), record.target(), record.args());
-        let _ = std::io::stderr().write_all(line.as_bytes());
+        match SINK.get() {
+            Some(sink) => sink(record.level(), line.trim_end()),
+            None => {
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            }
+        }
         if let Some(f) = self.file.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
             let _ = f.write_all(line.as_bytes());
         }

@@ -1,5 +1,5 @@
-//! Runs `PhotocraftApp` on the host's `CAMetalLayer`: one egui pass per display-link tick when
-//! something changed, painted with egui-wgpu.
+//! Runs `PhotocraftApp` on the host's `CAMetalLayer` or Android window: one egui pass per
+//! display-link (or Choreographer) tick when something changed, painted with egui-wgpu.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,9 +17,20 @@ use crate::callbacks::{Callbacks, DialogKind, Keyboard};
 use crate::input::InputState;
 use crate::services::{self, Dirs, OsInbox, PendingDialogs};
 
-/// Narrower than this (points: an iPhone in portrait, a narrow iPad Split View or Slide Over)
-/// the app uses its compact layout, with no dock beside the canvas.
-const COMPACT_WIDTH: f32 = 600.0;
+/// What the host draws into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceTarget {
+    /// A `CAMetalLayer` (iPhone, iPad, Mac).
+    MetalLayer(*mut c_void),
+    /// An `ANativeWindow` (Android), holding a reference the Android host releases only after
+    /// [`Host::detach_window`] or dropping the host.
+    AndroidWindow(*mut c_void),
+}
+
+/// The GPU APIs wgpu may use on this platform.
+fn backends() -> wgpu::Backends {
+    if cfg!(target_os = "android") { wgpu::Backends::VULKAN | wgpu::Backends::GL } else { wgpu::Backends::METAL }
+}
 
 /// The view's size and scale, from the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,8 +69,9 @@ pub struct Host {
     ctx: egui::Context,
     app: PhotocraftApp,
     frame: eframe::Frame,
-    layer: *mut c_void,
-    surface: wgpu::Surface<'static>,
+    target: SurfaceTarget,
+    /// `None` while the Android host has no window (the app is in the background).
+    surface: Option<wgpu::Surface<'static>>,
     surface_config: wgpu::SurfaceConfiguration,
     rs: RenderState,
     viewport: Viewport,
@@ -84,22 +96,24 @@ pub struct Host {
     shell_urls: std::sync::mpsc::Receiver<String>,
     /// Running on a Mac ([`Host::set_desktop`]).
     desktop: bool,
+    /// The other screen's picture, kept until the document changes.
+    viewer: photocraft_ui_egui::viewer::ViewerCache,
 }
 
 impl Host {
-    /// Set up wgpu on `layer`, the engine, and the app. `layer` must be a `CAMetalLayer` that
-    /// outlives the host.
+    /// Set up wgpu on `target`, the engine, and the app. `target` must outlive the host (or, on
+    /// Android, last until [`Host::detach_window`]).
     /// `control` turns on the localhost JSON-lines control server (port, token) for automation.
-    pub fn new(layer: *mut c_void, viewport: Viewport, dirs: Dirs, callbacks: Callbacks, control: Option<(u16, String)>) -> Result<Self, String> {
+    pub fn new(target: SurfaceTarget, viewport: Viewport, dirs: Dirs, callbacks: Callbacks, control: Option<(u16, String)>) -> Result<Self, String> {
         photocraft_ui_egui::type_tool::warm_fonts();
         let mut config = WgpuConfiguration::default();
         if let WgpuSetup::CreateNew(create) = &mut config.wgpu_setup {
-            create.instance_descriptor.backends = wgpu::Backends::METAL;
+            create.instance_descriptor.backends = backends();
             create.power_preference = wgpu::PowerPreference::HighPerformance;
         }
         photocraft_ui_egui::gpu_canvas::use_adapter_limits(&mut config.wgpu_setup);
         let instance = pollster::block_on(config.wgpu_setup.new_instance());
-        let surface = crate::ffi::surface_from_layer(&instance, layer)?;
+        let surface = crate::ffi::surface_from_target(&instance, target)?;
         let rs =
             pollster::block_on(RenderState::create(&config, &instance, Some(&surface), egui_wgpu::RendererOptions::default())).map_err(|e| e.to_string())?;
         let surface_config = surface_configuration(&surface, &rs, viewport)?;
@@ -130,8 +144,9 @@ impl Host {
         app.set_theme(&ctx, ThemeKind::Carterware);
         app.set_touch(&ctx, true);
         app.perf.gpu_info.set_adapter(&rs.adapter.get_info());
-        app.perf.gpu_info.preference = "metal".into();
-        app.perf.gpu_info.selected = "metal".into();
+        let api = format!("{:?}", rs.adapter.get_info().backend).to_ascii_lowercase();
+        app.perf.gpu_info.preference = api.clone();
+        app.perf.gpu_info.selected = api;
         app.set_wgpu(rs.clone());
         if let Some((port, token)) = control {
             app = app.with_control(crate::control_server::start(port, token, ctx.clone()));
@@ -144,8 +159,8 @@ impl Host {
             ctx,
             app,
             frame,
-            layer,
-            surface,
+            target,
+            surface: Some(surface),
             surface_config,
             rs,
             viewport,
@@ -164,6 +179,7 @@ impl Host {
             screenshots: Vec::new(),
             shell_urls: photocraft_engine::shell_open::connect(),
             desktop: false,
+            viewer: photocraft_ui_egui::viewer::ViewerCache::default(),
         })
     }
 
@@ -178,9 +194,49 @@ impl Host {
             photocraft_ui_egui::theme::set_auto_zoom(auto_zoom_for(viewport.size_points(), self.desktop));
             self.surface_config.width = viewport.width_px.max(1);
             self.surface_config.height = viewport.height_px.max(1);
-            self.surface.configure(&self.rs.device, &self.surface_config);
+            if let Some(surface) = &self.surface {
+                surface.configure(&self.rs.device, &self.surface_config);
+            }
             self.needs_frame = true;
         }
+    }
+
+    /// The scene's bar edge, fold and covered areas, in the view's points.
+    pub fn set_scene(&mut self, edge: u32, rects: &[f32]) {
+        let scene = photocraft_ui_egui::duo::Scene::from_report(edge, rects);
+        if photocraft_ui_egui::duo::set_scene(&self.ctx, scene) {
+            self.ctx.request_repaint();
+            self.needs_frame = true;
+        }
+    }
+
+    /// The Android host has a new window (created after the app returns to the foreground or the
+    /// old one was replaced): draw into it from now on.
+    pub fn attach_window(&mut self, target: SurfaceTarget, viewport: Viewport) -> Result<(), String> {
+        self.surface = None;
+        self.target = target;
+        self.viewport = viewport;
+        self.surface_config.width = viewport.width_px.max(1);
+        self.surface_config.height = viewport.height_px.max(1);
+        photocraft_ui_egui::theme::set_auto_zoom(auto_zoom_for(viewport.size_points(), self.desktop));
+        let surface = crate::ffi::surface_from_target(&self.rs.instance, target)?;
+        surface.configure(&self.rs.device, &self.surface_config);
+        self.surface = Some(surface);
+        self.surface_lost = false;
+        self.needs_frame = true;
+        Ok(())
+    }
+
+    /// The Android host's window is going away: stop drawing until [`Host::attach_window`]. The
+    /// host may release the window once this returns.
+    pub fn detach_window(&mut self) {
+        self.surface = None;
+        self.surface_lost = false;
+    }
+
+    /// Whether there is a surface to draw into.
+    pub fn has_window(&self) -> bool {
+        self.surface.is_some()
     }
 
     /// The iPad app on a Mac (`desktop`): the desktop layout, controls at their desktop size and
@@ -249,11 +305,17 @@ impl Host {
         self.app.has_unsaved_work()
     }
 
-    /// The app is going to the background: finish pending autosaves so a kill loses nothing.
+    /// The open document for the other screen. `None` on Home.
+    pub fn viewer_picture(&mut self) -> Option<(String, u32, u32, std::sync::Arc<Vec<u8>>)> {
+        self.app.viewer_picture(&mut self.viewer)
+    }
+
+    /// The app is going to the background: write every unsaved change to crash recovery, so being
+    /// ended there loses nothing. The next launch reopens those documents.
     pub fn will_background(&mut self) {
-        if let Some(flush) = self.app.services.flush_autosaves.as_mut() {
-            let done = flush();
-            log::info!("background: {} autosave(s) flushed", done.len());
+        match photocraft_ui_egui::prefs_ui::save_unsaved_now(&mut self.app) {
+            Ok(n) => log::info!("background: {n} unsaved document(s) kept for recovery"),
+            Err(e) => log::error!("background: unsaved work couldn't be kept: {e}"),
         }
         self.focused = false;
         self.needs_frame = true;
@@ -287,6 +349,9 @@ impl Host {
     /// `UITouch.timestamp`). Runs an egui pass and paints only when something changed.
     pub fn frame(&mut self, timestamp: f64) -> FrameResult {
         let now = Instant::now();
+        if self.surface.is_none() {
+            return FrameResult { drew: false, wants_keyboard: self.keyboard != Keyboard::Hidden };
+        }
         let due = self.due(now);
         if !(self.needs_frame || due || self.input.waiting() || self.surface_lost) {
             return FrameResult { drew: false, wants_keyboard: self.keyboard != Keyboard::Hidden };
@@ -302,12 +367,15 @@ impl Host {
         }
         self.app.raw_input_hook(&self.ctx, &mut raw);
         let ctx = self.ctx.clone();
+        // Layout policy uses the view's points. UI zoom shrinks the egui rect, and the inner
+        // display must still open the regular layout.
+        let view = self.viewport.size_points();
         let (app, frame) = (&mut self.app, &mut self.frame);
         let output = ctx.run_ui(raw, |ui| {
             // The root Ui spans the whole screen; the app's panels stay clear of the Dynamic
             // Island, the rounded corners and the home indicator.
             let content = ui.ctx().content_rect();
-            app.set_compact(content.width() < COMPACT_WIDTH);
+            app.set_compact(photocraft_ui_egui::duo::compact_in(ui.ctx(), view.x, view.y));
             app.logic(ui.ctx(), frame);
             ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| app.ui(ui, frame));
         });
@@ -352,7 +420,8 @@ impl Host {
         let size = self.viewport.size_points() / zoom;
         let rect = Rect::from_min_size(Pos2::ZERO, size);
         let mut raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
-        let [top, left, bottom, right] = self.viewport.insets.map(|v| v / zoom);
+        let insets = photocraft_ui_egui::duo::clear_insets(&self.ctx, self.viewport.size_points(), self.viewport.insets);
+        let [top, left, bottom, right] = insets.map(|v| v / zoom);
         raw.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
         raw.viewports.insert(
             ViewportId::ROOT,
@@ -395,9 +464,7 @@ impl Host {
         }
         let ime = out.ime.as_ref();
         self.ime_owner = ime.map(|i| i.owner);
-        if self.held_off.is_some() && self.held_off != self.ime_owner {
-            self.held_off = None;
-        }
+        self.held_off = still_held_off(self.held_off, self.ime_owner);
         let wants = ime.is_some() && self.held_off.is_none();
         let lines = ime.is_some_and(|i| self.app.ui.text_edit.is_some() || multiline_field(i.rect, i.cursor_rect));
         let keyboard = keyboard_for(wants, photocraft_ui_egui::field_wheel::numeric_focus(&self.ctx), lines);
@@ -408,10 +475,11 @@ impl Host {
     }
 
     fn recreate_surface(&mut self) {
-        match crate::ffi::surface_from_layer(&self.rs.instance, self.layer) {
+        self.surface = None;
+        match crate::ffi::surface_from_target(&self.rs.instance, self.target) {
             Ok(surface) => {
                 surface.configure(&self.rs.device, &self.surface_config);
-                self.surface = surface;
+                self.surface = Some(surface);
                 self.surface_lost = false;
             }
             Err(e) => log::error!("recreate surface: {e}"),
@@ -431,19 +499,20 @@ impl Host {
             }
             renderer.update_buffers(&rs.device, &rs.queue, &mut encoder, primitives, &screen)
         };
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f) => Some(f),
-            wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
-                self.surface.configure(&rs.device, &self.surface_config);
+        let frame = match self.surface.as_ref().map(|s| (s, s.get_current_texture())) {
+            None => None,
+            Some((_, wgpu::CurrentSurfaceTexture::Success(f))) => Some(f),
+            Some((surface, wgpu::CurrentSurfaceTexture::Suboptimal(f))) => {
+                surface.configure(&rs.device, &self.surface_config);
                 Some(f)
             }
-            wgpu::CurrentSurfaceTexture::Lost => {
+            Some((_, wgpu::CurrentSurfaceTexture::Lost)) => {
                 self.surface_lost = true;
                 None
             }
-            other => {
+            Some((surface, other)) => {
                 log::warn!("surface: {other:?}");
-                self.surface.configure(&rs.device, &self.surface_config);
+                surface.configure(&rs.device, &self.surface_config);
                 self.needs_frame = true;
                 None
             }
@@ -534,6 +603,17 @@ fn multiline_field(field: Rect, caret: Rect) -> bool {
     line.is_finite() && line > 0.0 && field.height() > 2.5 * line
 }
 
+/// The field the keyboard stays down for, after a frame where `owner` has the text cursor. A field
+/// that takes focus back by itself (the command palette's search refocuses every frame) stays
+/// held off; only another field taking the cursor, or a tap ([`is_press`]), lets the keyboard
+/// come back.
+fn still_held_off(held_off: Option<egui::Id>, owner: Option<egui::Id>) -> Option<egui::Id> {
+    match (held_off, owner) {
+        (Some(held), Some(owner)) if held != owner => None,
+        _ => held_off,
+    }
+}
+
 /// A finger or pointer going down: a tap that may be asking for the keyboard again.
 fn is_press(event: &egui::Event) -> bool {
     matches!(event, egui::Event::Touch { phase: egui::TouchPhase::Start, .. } | egui::Event::PointerButton { pressed: true, .. })
@@ -563,9 +643,8 @@ fn to_ui_points(event: egui::Event, zoom: f32) -> egui::Event {
 }
 
 fn surface_configuration(surface: &wgpu::Surface<'_>, rs: &RenderState, viewport: Viewport) -> Result<wgpu::SurfaceConfiguration, String> {
-    let mut config = surface
-        .get_default_config(&rs.adapter, viewport.width_px.max(1), viewport.height_px.max(1))
-        .ok_or("the Metal layer isn't supported by this GPU adapter")?;
+    let mut config =
+        surface.get_default_config(&rs.adapter, viewport.width_px.max(1), viewport.height_px.max(1)).ok_or("the window isn't supported by this GPU adapter")?;
     config.format = rs.target_format;
     config.view_formats = vec![rs.target_format];
     config.present_mode = wgpu::PresentMode::Fifo;
@@ -651,6 +730,15 @@ mod tests {
             [0, 1, 2, 3],
             "cartercanvas.h's CC_KEYBOARD_*"
         );
+    }
+
+    #[test]
+    fn a_field_refocusing_itself_keeps_the_keyboard_down() {
+        let (search, other) = (egui::Id::unique("search"), egui::Id::unique("other"));
+        assert_eq!(still_held_off(Some(search), None), Some(search), "the field let go of focus");
+        assert_eq!(still_held_off(Some(search), Some(search)), Some(search), "and took it back by itself");
+        assert_eq!(still_held_off(Some(search), Some(other)), None, "another field gets the keyboard");
+        assert_eq!(still_held_off(None, Some(other)), None);
     }
 
     #[test]

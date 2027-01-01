@@ -510,7 +510,7 @@ pub fn window(app: &mut PhotocraftApp, ctx: &egui::Context) {
         .inner_margin(egui::Margin::same(10));
     let canvas = app.last_canvas_rect;
     let mut open = true;
-    egui::Window::new(tl!("Brush Settings"))
+    crate::duo::window(ctx, egui::Window::new(tl!("Brush Settings")))
         .id(egui::Id::unique("brush-settings"))
         .title_bar(false)
         .resizable(false)

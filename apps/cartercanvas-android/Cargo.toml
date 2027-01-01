@@ -1,0 +1,38 @@
+[package]
+name = "cartercanvas-android"
+description = "CarterCanvas for Android phones and tablets: the PhotoCraft engine and interface on a Vulkan surface, hosted by a thin Java Activity through JNI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "cartercanvas"
+crate-type = ["cdylib", "rlib"]
+
+# The JNI module (`src/jni_host.rs`) is the only place with `unsafe`; the rest of the crate
+# mirrors `[workspace.lints]`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "allow"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[dependencies]
+cartercanvas-ios = { path = "../cartercanvas-ios" }
+egui = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+photocraft-automation = { workspace = true }
+eframe = { workspace = true, features = ["wgpu"] }
+serde_json = { workspace = true }
+jni = "0.21"
+ndk = "0.9"
+# eframe brings winit, whose Android backend needs an activity glue picked; the Java host owns the
+# Activity, so the NativeActivity glue's `android_main` is never called.
+winit = { version = "0.30", features = ["android-native-activity"] }

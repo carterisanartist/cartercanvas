@@ -272,10 +272,17 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         painter.rect_filled(full, 0.0, t.chrome);
         let title = ERect::from_min_size(full.min, vec2(full.width(), 30.0));
         painter.rect_filled(title, 0.0, t.dock);
-        painter.text(title.center(), Align2::CENTER_CENTER, format!("Adaptive Wide Angle ({})", d.layer_name), FontId::proportional(13.0), t.text);
+        painter.text(
+            crate::duo::title_center(ctx, title),
+            Align2::CENTER_CENTER,
+            format!("Adaptive Wide Angle ({})", d.layer_name),
+            FontId::proportional(13.0),
+            t.text,
+        );
         let footer_h = 48.0;
         let body = ERect::from_min_max(pos2(full.left(), title.bottom()), pos2(full.right(), full.bottom() - footer_h));
-        let view = ERect::from_min_max(body.min, pos2(body.right() - PANEL_W, body.bottom())).shrink(16.0);
+        let folded = crate::duo::panes(ctx, body);
+        let view = folded.map_or_else(|| ERect::from_min_max(body.min, pos2(body.right() - PANEL_W, body.bottom())), |(a, _)| a).shrink(16.0);
         painter.rect_filled(view, 0.0, t.canvas);
         let s = (view.width() / d.pw as f32).min(view.height() / d.ph as f32);
         let img_r = ERect::from_center_size(view.center(), vec2(d.pw as f32 * s, d.ph as f32 * s));
@@ -358,7 +365,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             painter.add(egui::Shape::line(pts, Stroke::new(2.0, t.accent_soft)));
         }
         // Panel.
-        let right = ERect::from_min_max(pos2(body.right() - PANEL_W, body.top()), body.max);
+        let right = folded.map_or_else(|| ERect::from_min_max(pos2(body.right() - PANEL_W, body.top()), body.max), |(_, b)| b);
         painter.rect_filled(right, 0.0, t.dock);
         painter.line_segment([right.left_top(), right.left_bottom()], Stroke::new(1.0, t.separator));
         let mut props = ui.new_child(egui::UiBuilder::new().max_rect(right.shrink2(vec2(14.0, 10.0))));
@@ -434,7 +441,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
                 .size(11.0),
             );
         });
-        let foot = ERect::from_min_max(pos2(full.left(), full.bottom() - footer_h), full.max);
+        let foot = ERect::from_min_max(pos2(folded.map_or(full.left(), |(_, b)| b.left()), full.bottom() - footer_h), full.max);
         painter.rect_filled(foot, 0.0, t.dock);
         let mut fu = ui.new_child(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(16.0, 9.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
         if let Some(role) = widgets::dialog_buttons(

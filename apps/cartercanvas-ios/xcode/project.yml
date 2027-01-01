@@ -8,6 +8,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # Xcode 27.0 has the 6.4 compiler without the iPhone Duo APIs of the 27.1 SDK.
+    NO_DUO_SDK_270000: -DNO_DUO_SDK
+    OTHER_SWIFT_FLAGS: "$(inherited) $(NO_DUO_SDK_$(SDK_VERSION_MINOR))"
     MARKETING_VERSION: "1.1"
     CURRENT_PROJECT_VERSION: "5"
     DEVELOPMENT_TEAM: 78VX78MYDM

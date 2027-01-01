@@ -1120,7 +1120,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &Context) {
         return;
     }
     let id = menu_id();
-    let screen = ctx.content_rect();
+    let screen = crate::duo::pane_near(ctx, ctx.content_rect(), egui::pos2(menu.pos[0], menu.pos[1]));
     let size = ctx.memory(|m| m.area_rect(id)).map_or(egui::vec2(210.0, 140.0), |r| r.size());
     let pos = egui::pos2(menu.pos[0].min(screen.right() - size.x).max(screen.left()), menu.pos[1].min(screen.bottom() - size.y).max(screen.top()));
     let mut selected = None;

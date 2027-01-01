@@ -21,6 +21,9 @@
 //! controls, the touch dock); add `--compact` for the phone layout. `--size` is then in the
 //! app's UI points (the screen's points divided by its touch zoom: 1.2 on an iPad, 1.1 on a phone).
 //!
+//! `--duo POSE` lays the UI out for an iPhone Duo pose (`outer`, `outer-landscape`, `inner`,
+//! `inner-portrait`, `book`, `laptop`, `split-left`, `split-right`) with its safe areas and fold.
+//!
 //! `--script` is a JSON array of `[method, params]` control-protocol calls (see
 //! docs/control-protocol.md), applied in order with a few frames between them.
 //! `--right-click-at X,Y` opens a screen-space context menu after the script, including panel
@@ -38,8 +41,12 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = arg(&args, "--out").unwrap_or_else(|| "snapshot.png".into());
-    let (w, h) = arg(&args, "--size")
-        .and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))))
+    let pose = arg(&args, "--duo").map(|name| photocraft_ui_egui::duo::poses().into_iter().find(|p| p.name == name).expect("unknown --duo pose"));
+    let zoom = if pose.is_some() { 1.1 } else { 1.0 };
+    let (w, h) = pose
+        .as_ref()
+        .map(|p| (p.size.x / zoom, p.size.y / zoom))
+        .or_else(|| arg(&args, "--size").and_then(|s| s.split_once('x').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))))
         .unwrap_or((1440.0, 900.0));
     let scale: f32 = arg(&args, "--scale").and_then(|s| s.parse().ok()).unwrap_or(2.0);
     let wayland_notice = args.iter().any(|a| a == "--wayland-notice");
@@ -73,7 +80,8 @@ fn main() {
     // `--background-jobs`: long commands run as background jobs, as in the desktop app (#210).
     let background_jobs = args.iter().any(|a| a == "--background-jobs");
     let custom_titlebar = args.iter().any(|a| a == "--custom-titlebar");
-    let touch = args.iter().any(|a| a == "--touch");
+    let touch = pose.is_some() || args.iter().any(|a| a == "--touch");
+    let scene = pose.as_ref().map(|p| (p.size, p.scene.clone()));
     let compact = args.iter().any(|a| a == "--compact");
     // `--settle-ms N`: keep rendering frames for N ms before the capture (e.g. mid-job).
     let settle_ms: u64 = arg(&args, "--settle-ms").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -104,7 +112,14 @@ fn main() {
             if touch || compact {
                 app.set_theme(&cc.egui_ctx, photocraft_ui_egui::theme::ThemeKind::Carterware);
                 app.set_touch(&cc.egui_ctx, true);
-                app.set_compact(compact);
+                if let Some((size, scene)) = scene {
+                    photocraft_ui_egui::theme::set_auto_zoom(zoom);
+                    cc.egui_ctx.set_zoom_factor(zoom);
+                    photocraft_ui_egui::duo::set_scene(&cc.egui_ctx, scene);
+                    app.set_compact(compact || photocraft_ui_egui::duo::compact_in(&cc.egui_ctx, size.x, size.y));
+                } else {
+                    app.set_compact(compact || photocraft_ui_egui::duo::compact(w, h));
+                }
             }
             // `--safe-gpu`: the CPU canvas, as the desktop app's `--safe-gpu` launch.
             if safe_gpu {
@@ -139,6 +154,10 @@ fn main() {
                 std::process::exit(2);
             }
         };
+    }
+    if let Some(pose) = &pose {
+        let [top, left, bottom, right] = photocraft_ui_egui::duo::clear_insets(&harness.ctx, pose.size, pose.insets).map(|v| v / zoom);
+        harness.input_mut().safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
     }
     harness.run_steps(4);
     let ctx = harness.ctx.clone();
@@ -197,6 +216,12 @@ fn main() {
         "language: {}",
         serde_json::json!({"preference": harness.state().session.prefs().interface.language, "resolved": photocraft_ui_egui::i18n::current().code()})
     );
+    if pose.is_some() {
+        // The renderer sizes its image by the safe area: lift the insets for the capture.
+        let mut raw = egui::RawInput { screen_rect: Some(ctx.viewport_rect()), safe_area_insets: Some(egui::SafeAreaInsets::default()), ..Default::default() };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = ctx.native_pixels_per_point();
+        ctx.run_ui(raw, |_| {}).textures_delta.clear();
+    }
     let img = harness.render().expect("render");
     img.save(&out).expect("save png");
     println!("wrote {out} ({}×{})", img.width(), img.height());

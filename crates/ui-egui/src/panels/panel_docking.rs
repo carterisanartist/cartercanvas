@@ -576,18 +576,42 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     }
     native_dock_width(app, ui.ctx());
     if app.ui.compact {
-        fit_sheet(app, ui.max_rect());
+        fit_sheet(app, ui.ctx(), ui.max_rect());
     }
     fit_narrow(app, ui.ctx().content_rect().width());
     let layout = shown_layout(app);
     let collapsed = collapsed_members(app, &layout);
     let layout = presented(layout, &collapsed);
+    let full = ui.max_rect();
+    let documents = app.session.documents().len();
+    let home = app.jobs.opens.is_empty() && app.ui.chrome.shows_home(documents, app.session.prefs().general.auto_show_home_screen);
+    let fold = ui.ctx().data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(fold_layout_id())).filter(|_| app.ui.compact);
+    let (layout, split) = if let Some(panes) = fold {
+        (fold_presented(app, ui.ctx(), layout, panes.1), Some(panes))
+    } else if app.ui.compact || !app.ui.touch {
+        (layout, None)
+    } else if home {
+        // The Home Screen takes the whole area where the dock would be stacked or folded.
+        let (layout, split) = duo_presented(ui.ctx(), full, layout);
+        (if split.is_some() { compact_presented(layout) } else { layout }, None)
+    } else {
+        duo_presented(ui.ctx(), full, layout)
+    };
+    let collapsed = if fold.is_some() { collapsed_members(app, &layout) } else { collapsed };
     let fillers = fillers(&layout);
     let reveal = app.ui.docking_reveal.take();
     let t = crate::theme::Tokens::get(ui.ctx());
     // The gaps between the canvas and the dock's groups show the dock, not the window's clear
     // colour (a black seam on iOS, transparency in captures).
-    ui.painter().rect_filled(ui.max_rect(), 0.0, t.dock);
+    match fold {
+        Some((canvas, controls)) => {
+            ui.painter().rect_filled(canvas, 0.0, t.dock);
+            ui.painter().rect_filled(controls, 0.0, t.dock);
+        }
+        None => {
+            ui.painter().rect_filled(ui.max_rect(), 0.0, t.dock);
+        }
+    }
     let locked = app.session.prefs().workspace_locked;
     let mut style = craft_ui::docking::DockStyle::from_ui(ui);
     style.tab_height = if t.pro { 28.0 } else { 40.0 };
@@ -625,8 +649,17 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|data| data.insert_temp(bodies_id(), Vec::<(String, egui::Rect)>::new()));
     // The panel windows' passes, inside this call, note their keyboard focus again.
     keyboard_focus(ui.ctx()).lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut lower = None;
+    if let Some((canvas, below)) = split {
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.get_temp_mut_or_default::<Vec<(String, egui::Rect)>>(bodies_id()).push((CANVAS.to_owned(), canvas)));
+        let mut top = crate::duo::child(ui, canvas, "duo-canvas");
+        crate::panels::canvas_panel(app, &mut top);
+        lower = Some(crate::duo::child(ui, below, "duo-dock"));
+    }
+    let host = lower.as_mut().unwrap_or(ui);
     let mut output = dock.show_customized(
-        ui,
+        host,
         &layout,
         &style,
         |id| PANELS.iter().find(|p| p.0 == id).map(|p| tl!(p.1).to_string()).unwrap_or_else(|| id.clone()),
@@ -636,6 +669,8 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 craft_ui::docking::PanelLimits { min: egui::vec2(200.0, 120.0), ..Default::default() }
             } else if collapsed.contains(id) {
                 craft_ui::docking::PanelLimits { min: egui::vec2(220.0, 0.0), max: egui::vec2(1_000_000.0, 0.0) }
+            } else if fold.is_some() {
+                craft_ui::docking::PanelLimits { min: egui::vec2(160.0, 40.0), ..Default::default() }
             } else {
                 // The native group's smallest height, tab strip included.
                 let height = PANELS.iter().find(|p| p.0 == id).map_or(80.0, |p| p.2.min_height() - strip);
@@ -653,6 +688,38 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let forwarded = std::mem::take(&mut output.forwarded_events);
     crate::shortcuts::handle_forwarded(app, ui.ctx(), forwarded, output.forwarded_modifiers.unwrap_or_default());
     let mut actions = output.actions;
+    if split.is_some() {
+        // The stacked dock's columns are this pose's: their sizes and moves stay out of the workspace.
+        actions.retain(|a| {
+            !matches!(
+                a,
+                Action::ResizeColumn { .. } | Action::ResizeIconic { .. } | Action::SetIconic { .. } | Action::MoveColumn { .. } | Action::ResizeSplit { .. }
+            )
+        });
+    }
+    if fold.is_some() {
+        // The fold's dock is a view of the workspace: its tabs switch and its groups fold away,
+        // and dragging a panel out opens it as the sheet.
+        let docked = layout.root.is_some();
+        actions.retain_mut(|a| match a {
+            Action::Activate { panel } if docked => {
+                ui.ctx().data_mut(|d| d.insert_temp(fold_layout_id().with("tab"), panel.clone()));
+                true
+            }
+            Action::Float { panel, .. } | Action::MovePanel { panel, to: Target::Float { .. } } | Action::MoveGroup { panel, to: Target::Float { .. } }
+                if docked =>
+            {
+                commands.push(("window.panel.activate", json!({"panel": panel})));
+                false
+            }
+            Action::MoveFloating { .. } => false,
+            Action::SetMinimized { .. } | Action::Close { .. } | Action::CloseGroup { .. } | Action::CloseWindow { .. } => true,
+            _ => !docked,
+        });
+        if !actions.is_empty() || !commands.is_empty() {
+            keep_wide(app);
+        }
+    }
     pin_group_heights(ui.ctx(), &layout, &mut actions);
     for action in actions {
         let result = match action {
@@ -902,6 +969,65 @@ fn narrow_presented(mut layout: Layout<String>, default: f32) -> Layout<String> 
     layout
 }
 
+/// A portrait touch view narrower than this (view points) stacks the dock under the canvas:
+/// beside it the dock would take half the width.
+const STACKED_VIEW_WIDTH: f32 = 720.0;
+
+/// The share of the dock area the stacked dock takes.
+const STACKED_SHARE: f32 = 0.42;
+
+/// `layout` for a fold or a narrow portrait touch view. A fold gives the canvas one side and the
+/// dock the other; a narrow portrait view puts the dock under the canvas in two columns. The
+/// workspace itself is unchanged.
+fn duo_presented(ctx: &egui::Context, area: egui::Rect, mut layout: Layout<String>) -> (Layout<String>, Option<(egui::Rect, egui::Rect)>) {
+    let Some(Node::Split { axis: SplitAxis::Horizontal, first, second, .. }) = layout.root.as_ref() else { return (layout, None) };
+    let (Node::Tabs { panels, .. }, Node::Dock { side, columns }) = (first.as_ref(), second.as_ref()) else { return (layout, None) };
+    if panels.len() != 1 || panels.first().is_none_or(|p| p != CANVAS) || columns.is_empty() || !area.is_finite() {
+        return (layout, None);
+    }
+    let fold = crate::duo::fold(ctx);
+    let panes = fold.and_then(|f| crate::duo::split_around_fold(area, f));
+    let view = ctx.viewport_rect().size() * ctx.zoom_factor();
+    let stacked = match (fold, panes) {
+        (Some(f), Some(panes)) if !crate::duo::book(f) => Some(panes),
+        (Some(_), Some((left, right))) => {
+            let (canvas, dock) = if crate::direction::is_rtl() { (right, left) } else { (left, right) };
+            let width = (dock.width() / columns.len() as f32).max(1.0);
+            let columns = columns.iter().cloned().map(|c| Column { width, ..c }).collect();
+            layout.root = Some(Node::Dock { side: *side, columns });
+            return (layout, Some((canvas, dock)));
+        }
+        _ if view.x < STACKED_VIEW_WIDTH && view.y > view.x && area.height() >= 400.0 => {
+            let height = (area.height() * STACKED_SHARE).max(200.0);
+            let seam = area.bottom() - height;
+            Some((egui::Rect::from_min_max(area.min, egui::pos2(area.right(), seam - 2.0)), egui::Rect::from_min_max(egui::pos2(area.left(), seam), area.max)))
+        }
+        _ => None,
+    };
+    let Some((canvas, below)) = stacked else { return (layout, None) };
+    let groups: Vec<_> = columns.iter().flat_map(|c| c.groups.iter().cloned()).map(|g| craft_ui::docking::Group { height: None, ..g }).collect();
+    if groups.is_empty() {
+        return (layout, None);
+    }
+    layout.root = Some(Node::Dock { side: Side::End, columns: stacked_columns(groups, below.width()) });
+    (layout, Some((canvas, below)))
+}
+
+/// Dock groups filling `width`: two columns when there is room for them.
+fn stacked_columns(groups: Vec<craft_ui::docking::Group<String>>, width: f32) -> Vec<Column<String>> {
+    let open: Vec<usize> = groups.iter().enumerate().filter(|(_, g)| !g.minimized).map(|(i, _)| i).collect();
+    if width >= 440.0 && open.len() >= 2 {
+        let cut = open.get(open.len() / 2).copied().unwrap_or(groups.len() / 2);
+        let mut head = groups;
+        let tail = head.split_off(cut.min(head.len()));
+        let half = width / 2.0;
+        // Columns run from the end edge inwards.
+        vec![Column::new(tail, half), Column::new(head, half)]
+    } else {
+        vec![Column::new(groups, width)]
+    }
+}
+
 /// Turns the narrow touch layout on or off for a window `window_width` points wide.
 fn fit_narrow(app: &mut PhotocraftApp, window_width: f32) {
     app.set_narrow(app.ui.touch && !app.ui.compact && window_width.is_finite() && window_width < NARROW_TOUCH_WIDTH);
@@ -927,9 +1053,110 @@ fn sheet_rect(area: egui::Rect) -> [f32; 4] {
     [area.left() + MARGIN, area.bottom() - MARGIN - height, (area.width() - 2.0 * MARGIN).max(0.0), height]
 }
 
+/// The canvas's and the controls' sides of a fold across `area`: the controls take the side
+/// beside the rail, or the lower side of a laptop fold.
+pub(crate) fn fold_panes(ctx: &egui::Context, area: egui::Rect, rail_left: Option<bool>) -> Option<(egui::Rect, egui::Rect)> {
+    let fold = crate::duo::fold(ctx)?;
+    let (first, second) = crate::duo::split_around_fold(area, fold)?;
+    let left = rail_left.unwrap_or_else(|| crate::duo::reported(ctx).edge == crate::duo::BarEdge::Left);
+    Some(if crate::duo::book(fold) && left { (second, first) } else { (first, second) })
+}
+
+fn fold_layout_id() -> egui::Id {
+    egui::Id::unique("duo-fold-layout")
+}
+
+/// Where [`show`] puts the canvas and the panels while a fold is active.
+pub(crate) fn set_fold_layout(ctx: &egui::Context, panes: Option<(egui::Rect, egui::Rect)>) {
+    ctx.data_mut(|d| match panes {
+        Some(p) => {
+            d.insert_temp(fold_layout_id(), p);
+        }
+        None => d.remove::<(egui::Rect, egui::Rect)>(fold_layout_id()),
+    });
+}
+
+/// The panels on a fold's control side: the open sheet, else the workspace's dock.
+fn fold_presented(app: &PhotocraftApp, ctx: &egui::Context, mut layout: Layout<String>, pane: egui::Rect) -> Layout<String> {
+    layout.root = None;
+    if !layout.floating.is_empty() {
+        return layout;
+    }
+    let dock = match &app.ui.docking {
+        Some(workspace) => workspace.layout.clone(),
+        None => legacy(app),
+    };
+    let collapsed = collapsed_members(app, &dock);
+    let dock = presented(dock, &collapsed);
+    let mut groups = Vec::new();
+    let mut pending: Vec<&Node<String>> = dock.root.iter().collect();
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Split { first, second, .. } => pending.extend([second.as_ref(), first.as_ref()]),
+            Node::Dock { columns, .. } => {
+                groups.extend(columns.iter().flat_map(|c| c.groups.iter().cloned()).map(|g| craft_ui::docking::Group { height: None, ..g }));
+            }
+            _ => {}
+        }
+    }
+    if !groups.is_empty() {
+        let tab = ctx.data(|d| d.get_temp::<String>(fold_layout_id().with("tab")));
+        let mut columns = stacked_columns(groups, pane.width());
+        for column in &mut columns {
+            fit_fold_column(column, pane.height(), tab.as_deref());
+        }
+        layout.root = Some(Node::Dock { side: Side::End, columns });
+    }
+    layout
+}
+
+/// Shares a fold column's `height` among its groups. A column too short for them shows them as
+/// one group of tabs, on `tab` when it holds it.
+fn fit_fold_column(column: &mut Column<String>, height: f32, tab: Option<&str>) {
+    const ROOMY: f32 = 170.0;
+    let open = column.groups.iter().filter(|g| !g.minimized).count();
+    if open > 1 && height < ROOMY * open as f32 {
+        let mut groups = std::mem::take(&mut column.groups).into_iter();
+        let mut merged: Vec<craft_ui::docking::Group<String>> = Vec::new();
+        let mut rest = Vec::new();
+        for group in &mut groups {
+            if group.minimized {
+                rest.push(group);
+            } else {
+                merged.push(group);
+            }
+        }
+        let Some(mut last) = merged.pop() else { return };
+        let shown = last.panels.get(last.active).cloned();
+        let mut panels: Vec<String> = merged.into_iter().flat_map(|g| g.panels).collect();
+        panels.append(&mut last.panels);
+        let active = tab.and_then(|t| panels.iter().position(|p| p == t)).or_else(|| shown.and_then(|s| panels.iter().position(|p| *p == s))).unwrap_or(0);
+        rest.push(craft_ui::docking::Group { panels, active, height: None, ..last });
+        column.groups = rest;
+        return;
+    }
+    let closed = column.groups.len() - open;
+    let room = (height - 16.0 - 40.0 * closed as f32).max(0.0);
+    // The last open group takes the most.
+    let share = room / (open as f32 + 0.4);
+    let mut left = open;
+    for group in column.groups.iter_mut().filter(|g| !g.minimized) {
+        left -= 1;
+        group.height = (left > 0 && share > 0.0).then_some(share);
+    }
+}
+
+/// The sheet while a fold crosses `area`: the whole control side.
+fn folded_sheet_rect(ctx: &egui::Context, area: egui::Rect) -> [f32; 4] {
+    let panes = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(fold_layout_id())).or_else(|| fold_panes(ctx, area, None));
+    let Some((_, pane)) = panes else { return sheet_rect(area) };
+    let r = pane.shrink(6.0);
+    [r.left(), r.top(), r.width().max(0.0), r.height().max(0.0)]
+}
+
 /// Keeps the sheet on the dock area `area` as it changes (rotation, Split View, the keyboard).
-fn fit_sheet(app: &mut PhotocraftApp, area: egui::Rect) {
-    let sheet = sheet_rect(area);
+fn fit_sheet(app: &mut PhotocraftApp, ctx: &egui::Context, area: egui::Rect) {
+    let sheet = folded_sheet_rect(ctx, area);
     if !sheet.iter().all(|v| v.is_finite()) || app.ui.compact_sheet == Some(sheet) {
         return;
     }

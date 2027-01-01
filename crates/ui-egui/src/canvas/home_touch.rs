@@ -4,7 +4,7 @@
 //! screen is short (landscape phone, keyboard up), and holds no hover-only controls: long-press a
 //! recent picture for Remove from Recent and Clear Recent Files.
 
-use super::start_screen::{home_title, show_home_title, start_screen_drop_hint};
+use super::start_screen::{home_title, start_screen_drop_hint};
 use super::{PhotocraftApp, Rect, Sense};
 
 /// The column is this wide at most (a tablet), and the screen's width less the margins on a phone.
@@ -35,35 +35,25 @@ enum Action {
     Photos,
     Files,
     New,
+    /// A blank canvas at this pixel size, from the library side of a wide Home.
+    Sized(u32, u32),
 }
 
 pub(super) fn touch_home(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: Rect) {
-    let width = MAX_WIDTH.min(area.width() - 2.0 * MARGIN).max(0.0);
-    let height_id = ui.scope_id().with("touch-home-height");
-    let last_height: f32 = ui.ctx().data(|d| d.get_temp(height_id)).unwrap_or(0.0);
     let mut action = None;
-    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-        egui::ScrollArea::vertical().id_salt("touch-home").auto_shrink([false, false]).show(ui, |ui| {
-            // Centred on the screen when it all fits; from the top, scrolling, when it doesn't.
-            ui.add_space(((area.height() - last_height) / 2.0).max(MARGIN));
-            let column = ui.horizontal(|ui| {
-                ui.add_space(((area.width() - width) / 2.0).max(0.0));
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    action = column_contents(app, ui, width);
-                })
-                .response
-                .rect
-                .height()
+    match split_home(ui.ctx(), area) {
+        // A fold, or a wide screen: the ways in on one side, recent work on the other.
+        Some((first, second)) => {
+            let short = first.height() < 420.0;
+            column(ui, first, "touch-home", false, |ui, width| action = column_contents(app, ui, width, false, short));
+            column(ui, second, "touch-home-recent", false, |ui, width| {
+                if let Some(chosen) = recent_contents(app, ui, width, 0.0, true) {
+                    action = Some(chosen);
+                }
             });
-            ui.add_space(MARGIN);
-            let h = column.inner;
-            if (h - last_height).abs() > 0.5 {
-                ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
-                ui.ctx().request_repaint();
-            }
-        });
-    });
+        }
+        None => column(ui, area, "touch-home", true, |ui, width| action = column_contents(app, ui, width, true, false)),
+    }
     let asked = match action {
         Some(Action::Photos) => app.open_from_photos(),
         Some(Action::Files) => app.open_dialog_file(),
@@ -72,6 +62,7 @@ pub(super) fn touch_home(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: Rect)
             app.ui.open_dialog(crate::state::DialogKind::NewDocument, fields);
             Ok(serde_json::Value::Null)
         }
+        Some(Action::Sized(width, height)) => app.run("file.new", serde_json::json!({ "width": width, "height": height })),
         None => Ok(serde_json::Value::Null),
     };
     if let Err(e) = asked {
@@ -80,12 +71,47 @@ pub(super) fn touch_home(app: &mut PhotocraftApp, ui: &mut egui::Ui, area: Rect)
     }
 }
 
-fn column_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Option<Action> {
+fn column(ui: &mut egui::Ui, area: Rect, salt: &str, center: bool, contents: impl FnOnce(&mut egui::Ui, f32)) {
+    let width = MAX_WIDTH.min(area.width() - 2.0 * MARGIN).max(0.0);
+    let height_id = ui.scope_id().with((salt, "height"));
+    let last_height: f32 = ui.ctx().data(|d| d.get_temp(height_id)).unwrap_or(0.0);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(area));
+        egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
+            // A phone centres the column when it fits. A fold starts each side at the top, so
+            // the two halves read as one screen rather than two floating cards.
+            let margin = if area.height() < 420.0 { 8.0 } else { MARGIN };
+            let lead = if center { ((area.height() - last_height) / 2.0).max(margin) } else { margin.max(12.0) };
+            ui.add_space(lead);
+            let column = ui.horizontal(|ui| {
+                ui.add_space(((area.width() - width) / 2.0).max(0.0));
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    contents(ui, width);
+                })
+                .response
+                .rect
+                .height()
+            });
+            ui.add_space(margin);
+            let h = column.inner;
+            if (h - last_height).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(height_id, h));
+                ui.ctx().request_repaint();
+            }
+        });
+    });
+}
+
+fn column_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32, with_recent: bool, short: bool) -> Option<Action> {
     let t = crate::theme::Tokens::get(ui.ctx());
     let photos = app.services.photos;
     let mut action = None;
     ui.vertical_centered(|ui| {
-        show_home_title(ui, home_title(ui, width), width);
+        let title = home_title(ui, width);
+        let (r, resp) = ui.allocate_exact_size(title.title.size(), egui::Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title.title.text()));
+        ui.painter().galley(r.min, title.title, t.text);
         ui.add_space(6.0);
         let subtitle = if photos {
             tl!("Edit a photo, start something new, or pick up where you left off.")
@@ -94,7 +120,7 @@ fn column_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Op
         };
         ui.add(egui::Label::new(egui::RichText::new(subtitle).color(t.text_dim).size(15.0)).wrap());
     });
-    ui.add_space(22.0);
+    ui.add_space(if short { 12.0 } else { 22.0 });
     let (primary, row): (_, &[(Action, &str, &str)]) = if photos {
         (
             (Action::Photos, "image", tl!("Choose a Photo"), tl!("From your photo library")),
@@ -104,7 +130,8 @@ fn column_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Op
         ((Action::New, "file-plus", tl!("New document…"), tl!("A blank canvas at any size")), &[(Action::Files, "folder-open", tl!("Open…"))])
     };
     let (kind, icon, label, detail) = primary;
-    if big_button(ui, icon, label, Some(detail), egui::vec2(width, PRIMARY_H), true).clicked() {
+    let (primary_h, secondary_h) = if short { (56.0, 44.0) } else { (PRIMARY_H, SECONDARY_H) };
+    if big_button(ui, icon, label, Some(detail), egui::vec2(width, primary_h), true).clicked() {
         action = Some(kind);
     }
     ui.add_space(GAP);
@@ -113,12 +140,12 @@ fn column_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Op
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         for (kind, icon, label) in row {
-            if big_button(ui, icon, label, None, egui::vec2(each, SECONDARY_H), false).clicked() {
+            if big_button(ui, icon, label, None, egui::vec2(each, secondary_h), false).clicked() {
                 action = Some(*kind);
             }
         }
     });
-    ui.add_space(14.0);
+    ui.add_space(if short { 8.0 } else { 14.0 });
     ui.vertical_centered(|ui| {
         let hint = if photos {
             std::borrow::Cow::Borrowed(tl!("Files has your PSDs and other documents. You can also drag a picture in from another app."))
@@ -127,14 +154,60 @@ fn column_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32) -> Op
         };
         ui.add(egui::Label::new(egui::RichText::new(hint).color(t.text_faint).size(12.5)).wrap());
     });
+    if with_recent && let Some(chosen) = recent_contents(app, ui, width, 26.0, false) {
+        action = Some(chosen);
+    }
+    action
+}
+
+/// A fold, or a screen wider than it is tall and at least 640 pt across: start on the left,
+/// recent work on the right. A phone held upright stays one column.
+fn split_home(ctx: &egui::Context, area: Rect) -> Option<(Rect, Rect)> {
+    if let Some(panes) = crate::duo::panes(ctx, area) {
+        return Some(panes);
+    }
+    if area.width() < 640.0 || area.width() <= area.height() {
+        return None;
+    }
+    let mid = area.center().x;
+    Some((
+        Rect::from_min_max(area.min, egui::pos2(mid, area.max.y)),
+        Rect::from_min_max(egui::pos2(mid, area.min.y), area.max),
+    ))
+}
+
+fn recent_contents(app: &mut PhotocraftApp, ui: &mut egui::Ui, width: f32, gap: f32, beside: bool) -> Option<Action> {
     let show_recent = app.session.prefs().interface.show_home_recent_files;
     let recent: Vec<String> =
         if cfg!(target_arch = "wasm32") || !show_recent { Vec::new() } else { app.ui.recent_files.iter().take(RECENT).cloned().collect() };
+    let mut links_gap = gap;
+    let mut action = None;
     if !recent.is_empty() {
-        ui.add_space(26.0);
+        ui.add_space(gap);
         recent_grid(app, ui, &recent, width);
+        links_gap = 26.0;
+    } else if beside {
+        // The other side of a fold is the library. Until something has been opened, it offers
+        // the canvas sizes people start with, so the screen is not a caption in an empty half.
+        let t = crate::theme::Tokens::get(ui.ctx());
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(tl!("Start a canvas")).color(t.text).size(18.0).strong());
+        ui.add_space(8.0);
+        for (label, detail, canvas_w, canvas_h) in [
+            (tl!("Square"), tl!("1080 × 1080"), 1080, 1080),
+            (tl!("Story"), tl!("1080 × 1920"), 1080, 1920),
+            (tl!("Photo"), tl!("1080 × 1350"), 1080, 1350),
+        ] {
+            if big_button(ui, "file-plus", label, Some(detail), egui::vec2(width, 56.0), false).clicked() {
+                action = Some(Action::Sized(canvas_w, canvas_h));
+            }
+            ui.add_space(8.0);
+        }
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(egui::RichText::new(tl!("Photos and canvases you open show up here.")).color(t.text_dim).size(15.0)).wrap());
+        links_gap = 26.0;
     }
-    ui.add_space(26.0);
+    ui.add_space(links_gap);
     crate::links::link_row(app, ui);
     action
 }

@@ -11,3 +11,8 @@ target/
 /craft-fonts
 *.log
 __pycache__/
+.DS_Store
+**/android/local.properties
+**/android/.gradle/
+**/android/build/
+**/android/app/build/

@@ -17,6 +17,7 @@ pub mod canvas;
 pub mod control;
 pub mod dialogs;
 pub mod dock;
+pub mod duo;
 pub mod file_dialog;
 pub mod file_open;
 pub mod gpu_status;
@@ -41,6 +42,7 @@ pub mod theme;
 pub use titlebar::{Caption, CaptionFamily, CaptionIcon, CaptionIcons, CaptionStyle, RenderIconFn};
 pub(crate) mod tool_memory;
 pub mod updates_ui;
+pub mod viewer;
 pub mod widgets;
 pub mod work_area;
 

@@ -249,7 +249,7 @@ fn caf_preview_panel(ui: &mut egui::Ui, painter: &egui::Painter, t: &Tokens, w: 
             w.preview.zoom = (w.preview.zoom * (scroll / 200.0).exp()).clamp(0.01, 32.0);
         }
     }
-    let zrow = ERect::from_min_size(pos2(pv_rect.left() + 10.0, pv_rect.bottom() - 38.0), vec2(PREVIEW_W - 20.0, 30.0));
+    let zrow = ERect::from_min_size(pos2(pv_rect.left() + 10.0, pv_rect.bottom() - 38.0), vec2(pv_rect.width() - 20.0, 30.0));
     let mut zr = ui.new_child(egui::UiBuilder::new().max_rect(zrow).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let mut pct = (w.preview.zoom * 100.0).round();
     if widgets::value_field(&mut zr, &mut pct, 1.0..=3200.0, "%", 64.0).accessible_name(tl!("Zoom")).changed() {
@@ -292,14 +292,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         painter.line_segment([title.left_bottom(), title.right_bottom()], Stroke::new(1.0, t.separator));
         let pct = if w.zoom > 0.0 { w.zoom * 100.0 } else { 100.0 };
         painter.text(
-            title.center(),
+            crate::duo::title_center(ctx, title),
             Align2::CENTER_CENTER,
             format!("{} ({}, {:.0}%)", tl!("Content-Aware Fill…").trim_end_matches('…'), w.layer_name, pct),
             FontId::proportional(13.0),
             t.text,
         );
         // Options bar.
-        let bar = ERect::from_min_size(pos2(full.left(), title.bottom()), vec2(full.width(), BAR_H));
+        let bar_w = crate::duo::panes(ctx, full).map_or(full.width(), |(a, _)| a.width());
+        let bar = ERect::from_min_size(pos2(full.left(), title.bottom()), vec2(bar_w, BAR_H));
         painter.rect_filled(bar, 0.0, t.dock);
         painter.line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, t.separator));
         let mut bui =
@@ -308,7 +309,15 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
 
         let body = ERect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
         // Left tool strip.
-        let left = ERect::from_min_size(pos2(full.left(), title.bottom()), vec2(LEFT_W, full.height() - title.height()));
+        let (right, pv_rect, stage) = if let Some((stage, panels)) = crate::duo::panes(ctx, body) {
+            let (pv_rect, right) = crate::duo::pair(panels, 260.0);
+            (right, pv_rect, stage)
+        } else {
+            let right = ERect::from_min_size(pos2(body.right() - PANEL_W, body.top()), vec2(PANEL_W, body.height()));
+            let pv_rect = ERect::from_min_size(pos2(right.left() - PREVIEW_W, body.top()), vec2(PREVIEW_W, body.height()));
+            (right, pv_rect, ERect::from_min_max(body.min, pos2(pv_rect.left(), body.bottom())))
+        };
+        let left = ERect::from_min_size(pos2(full.left(), title.bottom()), vec2(LEFT_W, stage.bottom() - title.bottom()));
         painter.rect_filled(left, 0.0, t.dock);
         painter.line_segment([left.right_top(), left.right_bottom()], Stroke::new(1.0, t.separator));
         let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(left.shrink2(vec2(6.0, 8.0))));
@@ -319,7 +328,6 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             }
         }
         // Right: the Content-Aware Fill panel.
-        let right = ERect::from_min_size(pos2(body.right() - PANEL_W, body.top()), vec2(PANEL_W, body.height()));
         painter.rect_filled(right, 0.0, t.dock);
         painter.line_segment([right.left_top(), right.left_bottom()], Stroke::new(1.0, t.separator));
         let mut props =
@@ -329,7 +337,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             .show(&mut props, |ui| caf_props_panel(ui, w, &t, &mut reset_what, &mut new_sampling, &mut rebase_needed));
         // Footer, in Photoshop's order on every platform: reset all at the left, then OK, Apply,
         // Cancel against the right edge.
-        let foot = ERect::from_min_size(pos2(right.left() + 10.0, right.bottom() - 48.0), vec2(PANEL_W - 20.0, 32.0));
+        let foot = ERect::from_min_size(pos2(right.left() + 10.0, right.bottom() - 48.0), vec2(right.width() - 20.0, 32.0));
         let mut fb = ui.new_child(egui::UiBuilder::new().max_rect(foot).layout(egui::Layout::right_to_left(egui::Align::Center)));
         if widgets::secondary_button(&mut fb, tl!("Cancel"), 70.0).clicked() {
             action = Some("cancel");
@@ -344,11 +352,10 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             reset_what = Some("all");
         }
         // The Preview panel.
-        let pv_rect = ERect::from_min_size(pos2(right.left() - PREVIEW_W, body.top()), vec2(PREVIEW_W, body.height()));
         let uv = ERect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         caf_preview_panel(ui, &painter, &t, w, pv_rect);
         // The document view.
-        let area = ERect::from_min_max(pos2(left.right(), body.top()), pos2(pv_rect.left(), body.bottom()));
+        let area = ERect::from_min_max(pos2(left.right(), body.top()), stage.max);
         painter.rect_filled(area, 0.0, t.canvas);
         let (cw, chh) = (w.canvas.width() as f32, w.canvas.height() as f32);
         if w.zoom <= 0.0 {

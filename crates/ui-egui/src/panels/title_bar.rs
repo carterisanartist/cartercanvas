@@ -157,9 +157,10 @@ pub fn title_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
             let galley = ui.painter().layout_no_wrap(title.clone(), font.clone(), t.text_dim);
             if let Some(x) = title_x(full.center().x, free.0, free.1, galley.size().x) {
                 ui.painter().galley(egui::pos2(x, full.center().y - galley.size().y / 2.0), galley, t.text_dim);
-            } else if free.1 - free.0 > 80.0 {
+            } else if free.1 - free.0 > 140.0 {
                 // Too narrow for the whole name: show the start of it, elided, in the free gap
-                // next to the menus.
+                // next to the menus. A gap that can only hold a stub stays empty: the home screen
+                // and the document itself already carry the name.
                 let avail = free.1 - free.0 - 2.0 * TITLE_GAP;
                 let mut job = egui::text::LayoutJob::simple_singleline(title, font, t.text_dim);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(avail);
@@ -230,8 +231,13 @@ fn touch_home(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
 fn touch_actions(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 4.0;
     let mut chosen = None;
+    let editing = !app.session.documents().is_empty();
     for (icon, id, tip) in TOUCH_ACTIONS {
         if id == "file.share" && app.services.share.is_none() {
+            continue;
+        }
+        // Home has nothing to undo, redo or share. Those buttons come back with a document.
+        if !editing && id != "edit.search" {
             continue;
         }
         let on = id == "edit.search" && app.ui.palette_open;
@@ -371,9 +377,21 @@ mod touch_tests {
     /// Without a share sheet the touch bar leaves Share out rather than showing a dead button.
     #[test]
     fn touch_bar_omits_share_without_a_share_sheet() {
-        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", serde_json::json!({"width": 16, "height": 16})).unwrap();
         let h = harness(app, true);
         assert!(h.query_by_label_contains("Share").is_none());
         h.get_by_label_contains("Undo");
+    }
+
+    /// Home keeps Search and leaves Undo, Redo and Share off until a document is open.
+    #[test]
+    fn touch_home_bar_hides_edit_actions_until_a_document_is_open() {
+        let app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services { photos: true, ..Default::default() });
+        let h = harness(app, true);
+        h.get_by_label_contains("Search commands");
+        assert!(h.query_by_label_contains("Undo").is_none());
+        assert!(h.query_by_label_contains("Redo").is_none());
+        assert!(h.query_by_label_contains("Share").is_none());
     }
 }

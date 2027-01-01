@@ -226,7 +226,9 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
         .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -36.0))
         .interactable(true)
         .show(ctx, |ui| {
-            ui.set_max_width(360.0);
+            let content = ctx.content_rect();
+            let pane = crate::duo::pane_near(ctx, content, content.right_bottom());
+            ui.set_max_width(360.0_f32.min((pane.width() - 32.0).max(120.0)));
             for n in &app.ui.notices {
                 egui::Frame::NONE
                     .fill(t.card)

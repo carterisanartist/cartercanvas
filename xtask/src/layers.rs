@@ -73,6 +73,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("web", Class::Exempt),
     ("web-boot", Class::Exempt),
     ("cartercanvas-ios", Class::Exempt),
+    ("cartercanvas-android", Class::Exempt),
     ("xtask", Class::Exempt),
 ];
 
@@ -374,7 +375,7 @@ mod tests {
 
     #[test]
     fn apps_and_xtask_exempt() {
-        for app in ["photocraft", "photocraft-cli", "photocraft-web", "photocraft-web-boot", "cartercanvas-ios", "xtask"] {
+        for app in ["photocraft", "photocraft-cli", "photocraft-web", "photocraft-web-boot", "cartercanvas-ios", "cartercanvas-android", "xtask"] {
             assert!(check(&[c(app, &[("egui", Normal, false), ("photocraft-ui-egui", Normal, true)])]).is_empty());
         }
     }

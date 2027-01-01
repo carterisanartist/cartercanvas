@@ -263,7 +263,7 @@ pub fn show_fallback(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let retry_now = can_retry_now(app);
     let t = crate::theme::Tokens::get(ctx);
     let mut choice = None;
-    egui::Window::new(tl!("Switched to CPU rendering"))
+    crate::duo::window(ctx, egui::Window::new(tl!("Switched to CPU rendering")))
         .id(egui::Id::unique("gpu-fallback-warning"))
         .collapsible(false)
         .resizable(false)

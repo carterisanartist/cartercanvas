@@ -652,7 +652,7 @@ pub(crate) fn title_row(ui: &mut egui::Ui, title: &str) -> bool {
 pub(crate) fn panel_window(app: &PhotocraftApp, ctx: &egui::Context, id: &str, title: &str, offset: egui::Vec2, width: f32, body: impl FnOnce(&mut egui::Ui)) {
     let t = Tokens::get(ctx);
     let canvas = app.last_canvas_rect;
-    egui::Window::new(title)
+    crate::duo::window(ctx, egui::Window::new(title))
         .id(egui::Id::unique(id))
         .title_bar(false)
         .resizable(false)
@@ -886,7 +886,7 @@ fn dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
         _ => "Measurement Scale Marker",
     };
     let mut result: Option<bool> = None;
-    egui::Window::new(title)
+    crate::duo::window(ctx, egui::Window::new(title))
         .id(egui::Id::unique("analysis-dialog"))
         .collapsible(false)
         .resizable(false)

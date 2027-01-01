@@ -119,7 +119,7 @@ fn float_window(
         .inner_margin(egui::Margin::same(8));
     let canvas = canvas_drop_rect(app);
     let mut close = false;
-    egui::Window::new(title)
+    crate::duo::window(ctx, egui::Window::new(title))
         .id(egui::Id::unique(("preset-window", key)))
         .title_bar(false)
         .resizable(false)

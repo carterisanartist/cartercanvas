@@ -131,6 +131,7 @@ pub fn show(app: &mut PhotocraftApp, ctx: &egui::Context) {
             app.ui.palette_open = false;
         }
     });
+    let screen = crate::duo::dialog_area(ctx, screen);
     let layout = Layout::for_screen(screen, theme::touch(ctx));
     let width = layout.width;
     let mut run: Option<String> = None;

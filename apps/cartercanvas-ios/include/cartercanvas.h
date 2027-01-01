@@ -119,8 +119,15 @@ void cc_destroy(CCApp *app);
 /// Size in pixels, scale, and safe-area insets in points.
 void cc_resize(CCApp *app, uint32_t width_px, uint32_t height_px, float scale,
                float inset_top, float inset_left, float inset_bottom, float inset_right);
+/// The scene's bar edge and reserved areas in view points. `edge`: 0 unknown, 1 horizontal bars,
+/// 2 left, 3 right. `rects` holds `count` rectangles of x, y, width, height: the fold, the bar
+/// region, then each covered area. An empty rectangle is absent.
+void cc_set_scene(CCApp *app, uint32_t edge, const float *rects, size_t count);
 /// Call on every display-link tick with CACurrentMediaTime(). Returns CC_FRAME_* bits.
 uint32_t cc_frame(CCApp *app, double timestamp);
+/// The open document for the other screen. Writes width and height. Returns 1 when copied, 0
+/// when the buffer is too small, and -1 when nothing is open.
+int32_t cc_viewer_frame(CCApp *app, uint32_t *width, uint32_t *height, uint8_t *rgba, size_t len);
 
 void cc_touches(CCApp *app, const CCTouch *touches, size_t count);
 void cc_hover(CCApp *app, float x, float y, bool active);

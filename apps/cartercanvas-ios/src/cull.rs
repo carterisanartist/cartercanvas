@@ -180,10 +180,7 @@ impl CullSession {
             e.bytes = Some(bytes);
             e.error = None;
         }
-        let rel = Path::new(dest)
-            .strip_prefix(&self.folder)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| dest.to_string());
+        let rel = Path::new(dest).strip_prefix(&self.folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| dest.to_string());
         self.add_ready(rel);
         self.save()
     }
@@ -213,10 +210,10 @@ pub fn find_resumable_sessions(root: &Path) -> Vec<CullSession> {
             continue;
         }
         let man = CullSession::manifest_path(&path);
-        if let Ok(session) = CullSession::load(&man) {
-            if session.pending_imports().next().is_some() || !session.items.is_empty() {
-                out.push(session);
-            }
+        if let Ok(session) = CullSession::load(&man)
+            && (session.pending_imports().next().is_some() || !session.items.is_empty())
+        {
+            out.push(session);
         }
     }
     out
@@ -234,17 +231,9 @@ pub fn batch_rename_sequence(session: &mut CullSession, stem: &str, start: u32) 
     let picks: Vec<usize> = session.items.iter().enumerate().filter(|(_, i)| i.flag == Flag::Pick).map(|(i, _)| i).collect();
     for idx in picks {
         let old_rel = session.items[idx].path.clone();
-        let old_path = if Path::new(&old_rel).is_absolute() {
-            PathBuf::from(&old_rel)
-        } else {
-            folder.join(&old_rel)
-        };
+        let old_path = if Path::new(&old_rel).is_absolute() { PathBuf::from(&old_rel) } else { folder.join(&old_rel) };
         let ext = old_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
-        let new_name = if ext.is_empty() {
-            format!("{stem}_{n:03}")
-        } else {
-            format!("{stem}_{n:03}.{ext}")
-        };
+        let new_name = if ext.is_empty() { format!("{stem}_{n:03}") } else { format!("{stem}_{n:03}.{ext}") };
         let new_path = old_path.parent().unwrap_or(folder).join(&new_name);
         if new_path != old_path {
             std::fs::rename(&old_path, &new_path).map_err(|e| format!("rename {}: {e}", old_path.display()))?;
@@ -255,10 +244,7 @@ pub fn batch_rename_sequence(session: &mut CullSession, stem: &str, start: u32) 
                 let _ = std::fs::rename(old_xmp, new_xmp);
             }
         }
-        let new_rel = new_path
-            .strip_prefix(folder)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| new_path.to_string_lossy().into_owned());
+        let new_rel = new_path.strip_prefix(folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| new_path.to_string_lossy().into_owned());
         map.insert(old_rel.clone(), new_rel.clone());
         session.items[idx].path = new_rel;
         n = n.saturating_add(1);

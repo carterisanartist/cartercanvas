@@ -622,7 +622,7 @@ pub fn editor_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let mut show_panel = false;
     // Resolved before the closure so `app` is borrowed only once inside it.
     let layer = selected_gradient(app);
-    egui::Window::new(tl!("Gradient Editor"))
+    crate::duo::window(ctx, egui::Window::new(tl!("Gradient Editor")))
         .id(egui::Id::unique("gradient-editor"))
         .open(&mut open)
         .collapsible(false)

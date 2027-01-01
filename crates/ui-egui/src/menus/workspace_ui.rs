@@ -408,9 +408,12 @@ fn dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let title = title(&kind);
     let names: Vec<String> = app.session.prefs().workspaces.keys().cloned().collect();
     let mut result: Option<bool> = None;
-    egui::Window::new(title).id(egui::Id::unique("shell-dialog")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(
-        ctx,
-        |ui| {
+    crate::duo::window(ctx, egui::Window::new(title))
+        .id(egui::Id::unique("shell-dialog"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| {
             ui.label(RichText::new(tl!(&title)).color(t.text).size(13.0).strong());
             crate::widgets::hairline(ui);
             ui.add_space(6.0);
@@ -509,8 +512,7 @@ fn dialog(app: &mut PhotocraftApp, ctx: &egui::Context) {
                     }
                 });
             });
-        },
-    );
+        });
     match result {
         Some(true) => {
             app.ui.shell.dialog = Some((kind, f));

@@ -1964,6 +1964,50 @@ fn autosave_runs_for_dirty_documents() {
     assert_eq!(saved.lock().unwrap().len(), 2, "autosave off");
 }
 
+/// Leaving for the background keeps every unsaved change at once: no timer, no preference.
+#[test]
+fn unsaved_work_is_kept_when_the_app_goes_to_the_background() {
+    type Queue = Arc<Mutex<Vec<(u64, u64)>>>;
+    let queued: Queue = Arc::default();
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (q1, q2, f2) = (queued.clone(), queued.clone(), fail.clone());
+    let services = crate::Services {
+        autosave: Some(Box::new(move |doc: &Arc<photocraft_doc::Document>, rev: u64, _path: Option<&str>| {
+            q1.lock().unwrap().push((doc.id.0, rev));
+            Ok(())
+        })),
+        autosave_results: Some(Box::new(Vec::new)),
+        flush_autosaves: Some(Box::new(move || {
+            let full = f2.load(std::sync::atomic::Ordering::SeqCst);
+            q2.lock().unwrap().drain(..).map(|(id, rev)| (id, rev, if full { Err("disk full".to_string()) } else { Ok(()) })).collect()
+        })),
+        ..Default::default()
+    };
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), services);
+    app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+    assert_eq!(save_unsaved_now(&mut app), Ok(0), "a clean document needs nothing");
+    app.run("prefs.set", json!({"path": "fileHandling.autosave", "value": false})).unwrap();
+    app.run("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    assert_eq!(save_unsaved_now(&mut app), Ok(1), "written at once, with the timer off");
+    assert_eq!(save_unsaved_now(&mut app), Ok(0), "unchanged since then");
+
+    // A failed write says so, and the next time tries again.
+    app.run("edit.fill", json!({"color": "#0000ff"})).unwrap();
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(save_unsaved_now(&mut app).unwrap_err().contains("disk full"));
+    fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(save_unsaved_now(&mut app), Ok(1));
+}
+
+#[test]
+fn unsaved_work_without_a_recovery_service_is_an_error() {
+    let mut app = PhotocraftApp::new(photocraft_engine::Session::new(), crate::Services::default());
+    assert_eq!(save_unsaved_now(&mut app), Ok(0));
+    app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+    app.run("edit.fill", json!({"color": "#ff0000"})).unwrap();
+    assert!(save_unsaved_now(&mut app).is_err());
+}
+
 #[test]
 fn recovered_documents_adopt_their_entries_until_saved_or_closed() {
     type Log = Arc<Mutex<Vec<String>>>;

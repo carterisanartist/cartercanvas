@@ -81,7 +81,7 @@ fn the_phone_layout_is_the_compact_layout_on_a_touch_screen() {
 
 #[test]
 fn every_icon_the_bars_draw_exists() {
-    for name in TABS.iter().map(|t| t.0).chain([ZOOM_ICON, QUICK_MASK_ICON, MORE_ICON]) {
+    for name in TABS.iter().map(|t| t.0).chain([ZOOM_ICON, QUICK_MASK_ICON, MORE_ICON, PANELS_ICON]) {
         assert!(icons::exists(name), "{name} would draw as a blank square");
     }
 }
@@ -328,4 +328,111 @@ fn home_over_an_open_document_hides_the_tools_and_the_zoom_chip() {
     h.state_mut().ui.chrome.home = None;
     h.run_steps(6);
     assert!(!strip_buttons(&h.ctx).is_empty() && layer_shown(&h.ctx, "phone-zoom-chip"), "back at the document");
+}
+
+fn posed(pose: &crate::duo::Pose, document: bool) -> egui_kittest::Harness<'static, PhotocraftApp> {
+    let mut s = photocraft_engine::Session::new();
+    if document {
+        s.execute("file.new", serde_json::json!({"width": 400, "height": 300})).unwrap();
+    }
+    let (size, scene) = (pose.size, pose.scene.clone());
+    let mut h = egui_kittest::Harness::builder().with_size(size).with_max_steps(64).build_eframe(move |cc| {
+        PhotocraftApp::setup_context(&cc.egui_ctx, Default::default());
+        let mut app = PhotocraftApp::new(s, crate::Services::default());
+        app.set_theme(&cc.egui_ctx, crate::theme::ThemeKind::Carterware);
+        app.set_touch(&cc.egui_ctx, true);
+        crate::duo::set_scene(&cc.egui_ctx, scene);
+        app.set_compact(crate::duo::compact_in(&cc.egui_ctx, size.x, size.y));
+        app
+    });
+    let [top, left, bottom, right] = crate::duo::clear_insets(&h.ctx, pose.size, pose.insets);
+    h.input_mut().safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
+    h.run_steps(8);
+    h
+}
+
+/// The visible parts of the clickable widgets drawn last frame.
+fn clickable(ctx: &egui::Context) -> Vec<Rect> {
+    ctx.viewport(|v| {
+        v.prev_pass
+            .widgets
+            .layers()
+            .flat_map(|(_, w)| w.iter())
+            .filter(|w| w.sense.senses_click() && w.visible && w.interact_rect.is_positive())
+            .map(|w| w.interact_rect)
+            .collect()
+    })
+}
+
+fn clear_of_hardware(ctx: &egui::Context, name: &str) {
+    let scene = crate::duo::scene(ctx);
+    let content = ctx.content_rect();
+    for r in clickable(ctx) {
+        // The Home Screen's backdrop spans both sides of a fold.
+        if r.width() >= content.width() - 2.0 && r.height() > content.height() / 2.0 {
+            continue;
+        }
+        let r = r.shrink(1.0);
+        if let Some(fold) = scene.fold {
+            assert!(!r.intersects(fold), "{name}: {r:?} crosses the fold {fold:?}");
+        }
+        for o in &scene.occlusions {
+            assert!(!r.intersects(*o), "{name}: {r:?} sits under the hardware {o:?}");
+        }
+    }
+}
+
+#[test]
+fn duo_poses_keep_the_editor_clear_of_the_hardware() {
+    use crate::duo::BarEdge;
+    use crate::panel_docking::{CANVAS, last_bodies, probe::panel_rect};
+    for pose in crate::duo::poses() {
+        let name = pose.name;
+        let mut h = posed(&pose, true);
+        let ctx = h.ctx.clone();
+        let content = ctx.content_rect();
+        let canvas = panel_rect(&ctx, CANVAS).unwrap_or_else(|| panic!("{name}: no canvas"));
+        assert!(content.expand(0.5).contains_rect(canvas), "{name}: canvas {canvas:?} leaves {content:?}");
+        clear_of_hardware(&ctx, name);
+        if phone(h.state()) {
+            let tools = strip_buttons(&ctx);
+            assert!(!tools.is_empty(), "{name}: no tools");
+            match pose.scene.edge {
+                BarEdge::Left => assert!(tools.iter().all(|t| t.right() <= canvas.left() + 0.5), "{name}: tools left of the canvas"),
+                BarEdge::Right => assert!(tools.iter().all(|t| t.left() >= canvas.right() - 0.5), "{name}: tools right of the canvas"),
+                _ => assert!(tools.iter().all(|t| t.top() >= canvas.bottom() - 0.5), "{name}: tools under the canvas"),
+            }
+        }
+        let Some(fold) = crate::duo::fold(&ctx) else {
+            if name == "inner-portrait" {
+                let layers = panel_rect(&ctx, "layers").expect("layers");
+                assert!(layers.top() >= canvas.bottom() - 0.5, "{name}: the dock stacks under the canvas");
+            }
+            continue;
+        };
+        let bodies = last_bodies(&ctx);
+        assert!(bodies.len() > 1, "{name}: the dock shows across the fold");
+        for (id, body) in bodies.iter().filter(|(id, _)| id != CANVAS) {
+            assert!(!body.shrink(1.0).intersects(fold), "{name}: {id} crosses the fold");
+            assert!(body.bottom() <= content.bottom() + 0.5, "{name}: {id} {body:?} runs off {content:?}");
+            if !crate::duo::book(fold) {
+                assert!(body.bottom() <= content.bottom() - phone_bars_height() + 0.5, "{name}: {id} {body:?} runs under the bars");
+            }
+        }
+        crate::panel_docking::rail_click(h.state_mut(), Group::Layers);
+        h.run_steps(8);
+        assert!(crate::panel_docking::sheet_open(h.state()), "{name}: the sheet opens");
+        let sheet = panel_rect(&ctx, "layers").expect("sheet");
+        assert!(!sheet.shrink(1.0).intersects(fold) && !sheet.intersects(canvas.shrink(1.0)), "{name}: the sheet {sheet:?} has its own side");
+        assert_eq!(h.state().ui.views[0].sheet_lift, 0.0);
+        clear_of_hardware(&ctx, name);
+    }
+}
+
+#[test]
+fn duo_home_keeps_clear_of_the_hardware() {
+    for pose in crate::duo::poses() {
+        let h = posed(&pose, false);
+        clear_of_hardware(&h.ctx, pose.name);
+    }
 }

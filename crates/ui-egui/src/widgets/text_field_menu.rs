@@ -216,7 +216,7 @@ pub fn show(ctx: &Context) {
 /// Draw the menu; returns the item chosen this pass.
 fn draw(ctx: &Context, open: &Open) -> Option<Action> {
     let id = menu_id();
-    let screen = ctx.content_rect();
+    let screen = crate::duo::pane_near(ctx, ctx.content_rect(), open.pos);
     let size = ctx.memory(|m| m.area_rect(id)).map_or(egui::vec2(180.0, 170.0), |r| r.size());
     let pos = egui::pos2(open.pos.x.min(screen.right() - size.x).max(screen.left()), open.pos.y.min(screen.bottom() - size.y).max(screen.top()));
     let mut chosen = None;

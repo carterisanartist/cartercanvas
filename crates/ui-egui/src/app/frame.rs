@@ -192,7 +192,7 @@ impl PhotocraftApp {
         // View › Screen Mode › Full Screen Mode: only the image, on black (F or Esc returns).
         screen_picker::show(&ctx);
         if screen_picker::busy(&ctx) && screen_picker::showing(&ctx) {
-            egui::Modal::new(egui::Id::unique("screen-color-wait")).show(&ctx, |ui| {
+            crate::duo::modal(&ctx, egui::Id::unique("screen-color-wait")).show(&ctx, |ui| {
                 ui.spinner();
                 ui.label(tl!("Pick a screen pixel or press Esc to cancel"));
                 if ui.button(tl!("Cancel")).clicked() {
@@ -219,38 +219,57 @@ impl PhotocraftApp {
         }
         // In Full Screen Mode, Tab shows the menu bar, options bar, toolbar and dock (#6760).
         let tabbed_in = !chrome && self.ui.panels.full_screen_chrome;
-        if (chrome || tabbed_in) && self.ui.panels.menu_bar {
-            panels::title_bar(self, ui);
-        }
         // A phone has the tools and panel tabs along the bottom instead of the status bar, the
         // toolbar column and the rail (`panels::phone_bars`). With nothing open, or with the Home
         // Screen over the open documents, it shows neither tools nor their options: there is
         // nothing on screen to use them on.
         let phone = panels::phone(self);
         let phone_idle = phone && self.jobs.opens.is_empty() && (self.session.documents().is_empty() || panels::home_over_documents(self));
-        if ((chrome && self.ui.panels.options_bar) || tabbed_in) && !phone_idle {
-            panels::options_bar(self, ui);
+        // The side rail comes first so every bar lays out beside it.
+        let reported = crate::duo::reported(&ctx).edge != crate::duo::BarEdge::Unknown;
+        let bounds = if reported { ui.max_rect().intersect(ctx.content_rect()) } else { ui.max_rect() };
+        let rail = if phone { crate::duo::rail_on(&ctx, bounds, crate::direction::is_rtl()) } else { None };
+        let mut area = bounds;
+        if let Some(rail) = rail
+            && !phone_idle
+            && ((chrome && self.ui.panels.toolbar) || tabbed_in)
+        {
+            panels::phone_rail(self, ui, &rail);
+            area = rail.stage;
         }
-        if chrome && self.ui.panels.status_bar && !phone {
-            panels::status_bar(self, ui);
-        }
-        if phone && !phone_idle && ((chrome && self.ui.panels.toolbar) || tabbed_in) {
-            panels::phone_bars(self, ui);
-        }
-        if ((chrome && self.ui.panels.toolbar) || tabbed_in) && !phone {
-            panels::toolbar(self, ui);
-        }
+        let mut stage = (area != ui.max_rect()).then(|| crate::duo::child(ui, area, "duo-stage"));
+        let ui = stage.as_mut().unwrap_or(ui);
         // craft-ui's layout holds the canvas as its protected `canvas` panel.
         let docking = (chrome && self.ui.panels.dock) || tabbed_in;
-        if docking {
-            panels::dock_area(self, ui);
+        let fold = if phone && docking { crate::panel_docking::fold_panes(&ctx, area, rail.map(|r| r.left)) } else { None };
+        if let Some(panes) = fold {
+            panels::folded_editor(self, ui, panes, phone_idle, tabbed_in, rail.is_none());
         } else {
-            let t = theme::Tokens::get(&ctx);
-            let backdrop = if chrome { prefs_ui::pasteboard_color(self).unwrap_or(t.canvas) } else { egui::Color32::BLACK };
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
-                canvas::document_area(self, ui);
-            });
-            panels::properties_window(self, &ctx);
+            if (chrome || tabbed_in) && self.ui.panels.menu_bar {
+                panels::title_bar(self, ui);
+            }
+            if ((chrome && self.ui.panels.options_bar) || tabbed_in) && !phone_idle {
+                panels::options_bar(self, ui);
+            }
+            if chrome && self.ui.panels.status_bar && !phone {
+                panels::status_bar(self, ui);
+            }
+            if phone && !phone_idle && ((chrome && self.ui.panels.toolbar) || tabbed_in) && rail.is_none() {
+                panels::phone_bars(self, ui);
+            }
+            if ((chrome && self.ui.panels.toolbar) || tabbed_in) && !phone {
+                panels::toolbar(self, ui);
+            }
+            if docking {
+                panels::dock_area(self, ui);
+            } else {
+                let t = theme::Tokens::get(&ctx);
+                let backdrop = if chrome { prefs_ui::pasteboard_color(self).unwrap_or(t.canvas) } else { egui::Color32::BLACK };
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(backdrop)).show(ui, |ui| {
+                    canvas::document_area(self, ui);
+                });
+                panels::properties_window(self, &ctx);
+            }
         }
         if phone {
             panels::phone_overlays(self, &ctx);
@@ -308,7 +327,10 @@ impl PhotocraftApp {
         native_menu::sync(self, &ctx);
         if screen_picker::busy(&ctx) {
             // Block input without a backdrop: the worker may still be capturing the screen.
-            egui::Modal::new(egui::Id::unique("screen-color-wait")).frame(egui::Frame::NONE).backdrop_color(egui::Color32::TRANSPARENT).show(&ctx, |_| {});
+            crate::duo::modal(&ctx, egui::Id::unique("screen-color-wait"))
+                .frame(egui::Frame::NONE)
+                .backdrop_color(egui::Color32::TRANSPARENT)
+                .show(&ctx, |_| {});
             ctx.set_cursor_icon(egui::CursorIcon::Wait);
         }
         let ui_ms = gpu_canvas::now_ms() - t0;

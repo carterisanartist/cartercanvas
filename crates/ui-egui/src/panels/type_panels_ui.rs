@@ -144,7 +144,7 @@ pub fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let canvas = app.last_canvas_rect;
     if app.ui.type_panels.styles {
         let mut close = false;
-        egui::Window::new(tl!("Type Styles"))
+        crate::duo::window(ctx, egui::Window::new(tl!("Type Styles")))
             .id(egui::Id::unique("type-styles-window"))
             .title_bar(false)
             .resizable(false)
@@ -179,7 +179,7 @@ pub fn windows(app: &mut PhotocraftApp, ctx: &egui::Context) {
     }
     if app.ui.type_panels.glyphs {
         let mut close = false;
-        egui::Window::new(tl!("Glyphs"))
+        crate::duo::window(ctx, egui::Window::new(tl!("Glyphs")))
             .id(egui::Id::unique("glyphs-window"))
             .title_bar(false)
             .resizable(false)
@@ -782,7 +782,7 @@ fn spelling_window(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let mut act: Option<&str> = None;
     let mut change_to = d.change_to.clone();
     let mut all_layers = d.all_layers;
-    egui::Window::new(tl!("Check Spelling"))
+    crate::duo::window(ctx, egui::Window::new(tl!("Check Spelling")))
         .id(egui::Id::unique("check-spelling"))
         .collapsible(false)
         .resizable(false)

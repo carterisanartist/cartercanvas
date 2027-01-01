@@ -8,6 +8,13 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        #if compiler(>=6.4) && !NO_DUO_SDK
+        if #available(iOS 27.0, *), connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+            let config = UISceneConfiguration(name: "Viewer", sessionRole: connectingSceneSession.role)
+            config.delegateClass = ViewerSceneDelegate.self
+            return config
+        }
+        #endif
         let config = UISceneConfiguration(name: "Default", sessionRole: connectingSceneSession.role)
         config.delegateClass = SceneDelegate.self
         return config

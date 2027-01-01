@@ -206,6 +206,7 @@ pub fn show_picker(app: &mut PhotocraftApp, ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_persisted(size_id, [content.x, content.y]));
     let style = ctx.global_style();
     let size = content + style.spacing.menu_margin.sum() + egui::Vec2::splat(2.0 * style.visuals.window_stroke().width);
+    let screen = crate::duo::pane_near(ctx, screen, egui::pos2(x, y));
     let pos = egui::pos2(x.min(screen.right() - size.x).max(screen.left()), y.min(screen.bottom() - size.y).max(screen.top()));
     let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
         let before = app.session.tools.brush.clone();

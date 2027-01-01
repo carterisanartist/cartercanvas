@@ -221,7 +221,7 @@ pub fn show_offer(app: &mut PhotocraftApp, ctx: &egui::Context) {
         &[("set", &offer.set), ("n", &n)],
     );
     let mut answer = None;
-    egui::Window::new(tl!("Import keyboard shortcuts?"))
+    crate::duo::window(ctx, egui::Window::new(tl!("Import keyboard shortcuts?")))
         .id(egui::Id::unique("kys-offer"))
         .collapsible(false)
         .resizable(false)
